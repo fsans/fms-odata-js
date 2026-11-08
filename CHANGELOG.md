@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.2] — 2026-11-08
+
+### Added — Live CRUD verification probe (QUALITY plan 001)
+
+- `scripts/probe-crud.mjs` — opt-in live probe that verifies the OData CRUD
+  behaviours server-side consumers depend on, printing a sanitized
+  `PASS`/`FAIL`/`SKIP` line per check: create returning the entity
+  (incl. auto-enter `pk`), `$filter`/`$select`/`$top` with literal escaping,
+  `GET`/`PATCH`/`DELETE` by text key literal, container binary upload +
+  download round-trip (1 KB and 5 MB), `$batch` changeset commit and atomic
+  rollback, and timeout / 401 / 404 error handling. Uses `.env` via
+  `scripts/env.mjs`; probe table defaults to `PROBE_ITEM`
+  (`FM_PROBE_TABLE` to override).
+- Verified live on FileMaker Server 2026: **20 PASS / 0 FAIL** (TLS check
+  deferred — dev FMS serves a self-signed certificate on a LAN IP). No
+  library changes were required.
+
 ## [0.4.1] — 2026-10-27
 
 ### Fixed — Script invocation envelope (#9)
