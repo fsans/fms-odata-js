@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import { FMOData } from '../../src/client.js'
-import { FMODataError, FMScriptError } from '../../src/errors.js'
-import type { FMODataOptions } from '../../src/types.js'
+import { FMSOData } from '../../src/client.js'
+import { FMSODataError, FMScriptError } from '../../src/errors.js'
+import type { FMSODataOptions } from '../../src/types.js'
 
 const BASE = 'https://fms.example.com/fmi/odata/v4/Invoices'
 
@@ -15,9 +15,9 @@ function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
 
 function makeClient(
   fetchMock: ReturnType<typeof vi.fn>,
-  overrides: Partial<FMODataOptions> = {},
-): FMOData {
-  return new FMOData({
+  overrides: Partial<FMSODataOptions> = {},
+): FMSOData {
+  return new FMSOData({
     host: 'https://fms.example.com',
     database: 'Invoices',
     token: 'abc',
@@ -26,7 +26,7 @@ function makeClient(
   })
 }
 
-describe('FMOData#script (database scope)', () => {
+describe('FMSOData#script (database scope)', () => {
   it('POSTs to /<db>/Script.<name> with no body when parameter is omitted', async () => {
     const fetchMock = vi
       .fn()
@@ -46,7 +46,7 @@ describe('FMOData#script (database scope)', () => {
     expect(headers.has('content-type')).toBe(false)
   })
 
-  it('sends { scriptParameter } as JSON when parameter is provided', async () => {
+  it('sends { scriptParameterValue } as JSON when parameter is provided', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValue(jsonResponse({ scriptResult: 'pong:hi', scriptError: '0' }))
@@ -55,7 +55,7 @@ describe('FMOData#script (database scope)', () => {
     await db.script('Ping', { parameter: 'hi' })
 
     const [, init] = fetchMock.mock.calls[0]!
-    expect((init as RequestInit).body).toBe(JSON.stringify({ scriptParameter: 'hi' }))
+    expect((init as RequestInit).body).toBe(JSON.stringify({ scriptParameterValue: 'hi' }))
     const headers = (init as RequestInit).headers as Headers
     expect(headers.get('content-type')).toBe('application/json')
   })
@@ -147,7 +147,7 @@ describe('script error handling', () => {
 
     const err = await db.script('Boom').catch((e: unknown) => e)
     expect(err).toBeInstanceOf(FMScriptError)
-    expect(err).toBeInstanceOf(FMODataError) // subclass relationship
+    expect(err).toBeInstanceOf(FMSODataError) // subclass relationship
     expect((err as FMScriptError).scriptError).toBe('101')
     expect((err as FMScriptError).scriptResult).toBe('oops')
     expect((err as FMScriptError).status).toBe(200)
@@ -190,7 +190,7 @@ describe('script error handling', () => {
     expect(result.scriptResult).toBe('pong')
   })
 
-  it('surfaces HTTP-level failures as plain FMODataError (not FMScriptError)', async () => {
+  it('surfaces HTTP-level failures as plain FMSODataError (not FMScriptError)', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ error: { code: '401', message: 'nope' } }), {
         status: 401,
@@ -199,9 +199,88 @@ describe('script error handling', () => {
     )
     const db = makeClient(fetchMock)
     const err = await db.script('Ping').catch((e: unknown) => e)
-    expect(err).toBeInstanceOf(FMODataError)
+    expect(err).toBeInstanceOf(FMSODataError)
     expect(err).not.toBeInstanceOf(FMScriptError)
-    expect((err as FMODataError).status).toBe(401)
+    expect((err as FMSODataError).status).toBe(401)
+  })
+})
+
+describe('nested scriptResult envelope (FMS v26+)', () => {
+  it('parses { scriptResult: { code: 0, resultParameter } } as success', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({ scriptResult: { code: 0, resultParameter: 'echo:x' } }),
+    )
+    const db = makeClient(fetchMock)
+
+    const result = await db.script('probe_echo', { parameter: 'x' })
+    expect(result.scriptError).toBe('0')
+    expect(result.scriptResult).toBe('echo:x')
+  })
+
+  it('throws FMScriptError on non-zero code, including the FMS message', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({
+        scriptResult: {
+          code: 104,
+          message: 'The specified script cannot be found (104)',
+          resultParameter: 'boom',
+        },
+      }),
+    )
+    const db = makeClient(fetchMock)
+
+    const err = await db.script('probe_fail', { parameter: 'x' }).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(FMScriptError)
+    expect((err as FMScriptError).scriptError).toBe('104')
+    expect((err as FMScriptError).scriptResult).toBe('boom')
+    expect((err as FMScriptError).message).toContain('The specified script cannot be found (104)')
+    expect((err as FMScriptError).status).toBe(200)
+  })
+
+  it('throws FMScriptError when the nested envelope has a code but no resultParameter', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({
+        scriptResult: {
+          code: -1053,
+          message:
+            "Request body must either have no parameters or a single parameter field named 'scriptParameterValue'",
+        },
+      }),
+    )
+    const db = makeClient(fetchMock)
+
+    const err = await db.script('probe_echo', { parameter: 'x' }).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(FMScriptError)
+    expect((err as FMScriptError).scriptError).toBe('-1053')
+    expect((err as FMScriptError).scriptResult).toBeUndefined()
+    expect((err as FMScriptError).message).toContain('scriptParameterValue')
+  })
+
+  it('stringifies a non-string resultParameter instead of returning "[object Object]"', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({ scriptResult: { code: 0, resultParameter: { ok: true } } }),
+    )
+    const db = makeClient(fetchMock)
+
+    const result = await db.script('probe_json')
+    expect(result.scriptResult).toBe(JSON.stringify({ ok: true }))
+  })
+})
+
+describe('parameter serialization (scriptParameterValue)', () => {
+  it('accepts number and object parameters', async () => {
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(jsonResponse({ scriptResult: { code: 0, resultParameter: 'ok' } })),
+    )
+    const db = makeClient(fetchMock)
+
+    await db.script('P', { parameter: 42 })
+    await db.script('P', { parameter: { a: 1 } })
+
+    const [, init1] = fetchMock.mock.calls[0]!
+    const [, init2] = fetchMock.mock.calls[1]!
+    expect((init1 as RequestInit).body).toBe(JSON.stringify({ scriptParameterValue: 42 }))
+    expect((init2 as RequestInit).body).toBe(JSON.stringify({ scriptParameterValue: { a: 1 } }))
   })
 })
 
@@ -237,5 +316,82 @@ describe('script plumbing', () => {
     const ctrl = new AbortController()
     ctrl.abort()
     await expect(db.script('Ping', { signal: ctrl.signal })).rejects.toThrow(/abort/i)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// FMSID-based script invocation (Phase 3 — requires FMS 26+)
+// ---------------------------------------------------------------------------
+
+describe('FMSOData#scriptById (FMSID, database scope)', () => {
+  it('POSTs to /<db>/Script.FMSID:<id> with no body when parameter is omitted', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(jsonResponse({ scriptResult: 'pong', scriptError: '0' }))
+    const db = makeClient(fetchMock)
+
+    const result = await db.scriptById(42)
+
+    expect(result.scriptResult).toBe('pong')
+    expect(result.scriptError).toBe('0')
+
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(url).toBe(`${BASE}/Script.FMSID:42`)
+    expect((init as RequestInit).method).toBe('POST')
+    expect((init as RequestInit).body).toBeUndefined()
+  })
+
+  it('sends { scriptParameterValue } as JSON when parameter is provided', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(jsonResponse({ scriptResult: 'ok', scriptError: '0' }))
+    const db = makeClient(fetchMock)
+
+    await db.scriptById(42, { parameter: 'hello' })
+
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(url).toBe(`${BASE}/Script.FMSID:42`)
+    expect((init as RequestInit).body).toBe(JSON.stringify({ scriptParameterValue: 'hello' }))
+    const headers = (init as RequestInit).headers as Headers
+    expect(headers.get('content-type')).toBe('application/json')
+  })
+
+  it('throws FMScriptError on non-zero scriptError', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(jsonResponse({ scriptResult: '', scriptError: '101' }))
+    const db = makeClient(fetchMock)
+
+    await expect(db.scriptById(42)).rejects.toBeInstanceOf(FMScriptError)
+  })
+})
+
+describe('ScriptInvoker FMSID URLs', () => {
+  it('urlById builds database-scope URL', async () => {
+    const { ScriptInvoker } = await import('../../src/scripts.js')
+    const db = makeClient(vi.fn())
+    const inv = new ScriptInvoker(db)
+    expect(inv.urlById(42)).toBe(`${BASE}/Script.FMSID:42`)
+  })
+
+  it('urlById builds entity-set scope URL', async () => {
+    const { ScriptInvoker } = await import('../../src/scripts.js')
+    const db = makeClient(vi.fn())
+    const inv = new ScriptInvoker(db, { entitySet: 'contact' })
+    expect(inv.urlById(42)).toBe(`${BASE}/contact/Script.FMSID:42`)
+  })
+
+  it('urlById builds record-scope URL', async () => {
+    const { ScriptInvoker } = await import('../../src/scripts.js')
+    const db = makeClient(vi.fn())
+    const inv = new ScriptInvoker(db, { entitySet: 'contact', key: 7 })
+    expect(inv.urlById(42)).toBe(`${BASE}/contact(7)/Script.FMSID:42`)
+  })
+
+  it('urlById throws on non-finite id', async () => {
+    const { ScriptInvoker } = await import('../../src/scripts.js')
+    const db = makeClient(vi.fn())
+    const inv = new ScriptInvoker(db)
+    expect(() => inv.urlById(Number.NaN)).toThrow(/fmsid/)
   })
 })

@@ -1,15 +1,15 @@
 {
-  "name": "fm-odata-js",
-  "version": "0.1.6",
+  "name": "fms-odata-js",
+  "version": "0.4.1",
   "description": "Zero-runtime-dependency TypeScript client for FileMaker Server OData v4 (Web Viewer, browser, Node).",
   "type": "module",
-  "main": "./dist/fm-odata.esm.js",
-  "module": "./dist/fm-odata.esm.js",
+  "main": "./dist/fms-odata.esm.js",
+  "module": "./dist/fms-odata.esm.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/fm-odata.esm.js"
+      "import": "./dist/fms-odata.esm.js"
     }
   },
   "files": [
@@ -21,10 +21,11 @@
   ],
   "sideEffects": false,
   "scripts": {
-    "build": "npm run build:types && npm run build:esm && npm run build:min",
+    "build": "npm run build:types && npm run build:esm && npm run build:min && npm run build:iife",
     "build:types": "tsc -p tsconfig.build.json",
-    "build:esm": "esbuild src/index.ts --bundle --format=esm --target=es2020 --outfile=dist/fm-odata.esm.js",
-    "build:min": "esbuild src/index.ts --bundle --format=esm --target=es2020 --minify --outfile=dist/fm-odata.esm.min.js",
+    "build:esm": "esbuild src/index.ts --bundle --format=esm --target=es2020 --outfile=dist/fms-odata.esm.js",
+    "build:min": "esbuild src/index.ts --bundle --format=esm --target=es2020 --minify --outfile=dist/fms-odata.esm.min.js",
+    "build:iife": "esbuild src/index.ts --bundle --format=iife --global-name=FMSODataLib --target=es2017 --minify --outfile=dist/fms-odata.iife.min.js",
     "test": "vitest run",
     "test:unit": "vitest run",
     "test:watch": "vitest",
@@ -32,7 +33,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint \"src/**/*.ts\" \"tests/**/*.ts\"",
     "format": "prettier --write .",
-    "size": "gzip -c dist/fm-odata.esm.min.js | wc -c",
+    "size": "gzip -c dist/fms-odata.esm.min.js | wc -c",
     "probe": "node scripts/probe.mjs"
   },
   "keywords": [
@@ -44,10 +45,12 @@
     "typescript"
   ],
   "license": "MIT",
+  "author": "Francesc Sans <tecnic.at.ntwk.es> (nBCN Software, Barcelona — http://www.ntwk.es)",
   "engines": {
     "node": ">=18"
   },
   "devDependencies": {
+    "@fms-odata/spec-ts": "^2.0.1",
     "@playwright/test": "^1.47.0",
     "@types/node": "^20.14.0",
     "@vitest/coverage-v8": "^2.0.0",

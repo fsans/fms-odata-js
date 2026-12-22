@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { FMOData } from '../../src/client.js'
-import type { FMODataOptions } from '../../src/types.js'
+import { FMSOData } from '../../src/client.js'
+import type { FMSODataOptions } from '../../src/types.js'
 
 const BASE = 'https://fms.example.com/fmi/odata/v4/Invoices'
 
@@ -27,9 +27,9 @@ function httpPart(status: number, body: unknown, contentType = 'application/json
 
 function makeClient(
   fetchMock: ReturnType<typeof vi.fn>,
-  overrides: Partial<FMODataOptions> = {},
-): FMOData {
-  return new FMOData({
+  overrides: Partial<FMSODataOptions> = {},
+): FMSOData {
+  return new FMSOData({
     host: 'https://fms.example.com',
     database: 'Invoices',
     token: 'abc',
@@ -143,8 +143,8 @@ describe('Batch', () => {
 
     expect(result.ok).toBe(true)
     expect(result.responses).toHaveLength(1)
-    expect(result.responses[0].status).toBe(200)
-    expect(result.responses[0].body).toEqual(responseBody)
+    expect(result.responses[0]!.status).toBe(200)
+    expect(result.responses[0]!.body).toEqual(responseBody)
   })
 
   it('parses multiple responses in order', async () => {
@@ -183,8 +183,8 @@ describe('Batch', () => {
     const result = await batch.send()
 
     expect(result.ok).toBe(false)
-    expect(result.responses[0].status).toBe(404)
-    expect(result.responses[0].ok).toBe(false)
+    expect(result.responses[0]!.status).toBe(404)
+    expect(result.responses[0]!.ok).toBe(false)
   })
 
   it('sends correct Content-Type header', async () => {

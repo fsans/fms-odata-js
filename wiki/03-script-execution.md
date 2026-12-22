@@ -1,6 +1,6 @@
 # Script Execution
 
-FileMaker Server (FMS) exposes scripts via the OData v4 **Action** mechanism. This allows external applications to trigger business logic directly within the FileMaker engine. In `fm-odata-js`, script execution is integrated into the fluent API, allowing scripts to be called with specific context (database, table, or record).
+FileMaker Server (FMS) exposes scripts via the OData v4 **Action** mechanism. This allows external applications to trigger business logic directly within the FileMaker engine. In `fms-odata-js`, script execution is integrated into the fluent API, allowing scripts to be called with specific context (database, table, or record).
 
 All script invocations are performed via HTTP `POST` requests to a `Script.<ScriptName>` path suffix [src/scripts.ts:4-9]().
 
@@ -9,9 +9,11 @@ All script invocations are performed via HTTP `POST` requests to a `Script.<Scri
 The library handles the serialization of parameters, URL construction based on scope, and the normalization of the FileMaker response envelope.
 
 #### Data Transformation Logic
+
 The following diagram illustrates how a script call moves from the high-level API through the `ScriptInvoker` to the network.
 
 **Diagram: Script Invocation Pipeline**
+
 ```mermaid
 graph TD
   subgraph "Natural Language Space"
@@ -20,7 +22,7 @@ graph TD
   end
 
   subgraph "Code Entity Space"
-    C["FMOData.script()"]
+    C["FMSOData.script()"]
     D["ScriptInvoker.run()"]
     E["executeJson()"]
     F["parseScriptEnvelope()"]
@@ -35,6 +37,7 @@ graph TD
   F -- "Error: FMScriptError" --> H["Catch Block"]
 end
 ```
+
 Sources: [src/scripts.ts:103-123](), [src/scripts.ts:131-160]()
 
 ---
@@ -51,7 +54,20 @@ FileMaker scripts can be executed at three distinct scope levels. The scope dete
 
 For details on how context is established in FileMaker, see [Script Scopes and FMScriptError](#3.2).
 
-Sources: [src/scripts.ts:4-13](), [src/scripts.ts:88-100]()
+### FMSID Invocation (v26+)
+
+On FileMaker Server 2026 (v26+) or later, scripts can also be invoked by their immutable FMSID instead of name. This is more robust because the ID survives script renames and database migrations.
+
+```typescript
+// Check if FMSID invocation is supported
+if (await db.hasFeature('scriptsByFMSID')) {
+  // Invoke by FMSID (immutable across renames)
+  const result = await db.scriptById(42, { parameter: 'hello' })
+  console.log(result.scriptResult, result.scriptError)
+}
+```
+
+Sources: [src/client.ts:84-86](), [src/scripts.ts]()
 
 ---
 
@@ -64,13 +80,14 @@ FileMaker Server returns a JSON envelope containing the script's exit status and
 *   **`raw`**: The full parsed response body for forward compatibility [src/scripts.ts:46-47]().
 
 **Diagram: Response Handling**
+
 ```mermaid
 graph LR
   subgraph "FMS Response Body"
     R["{ 'scriptResult': '...', 'scriptError': '0' }"]
   end
 
-  subgraph "fm-odata-js Entities"
+  subgraph "fms-odata-js Entities"
     P["parseScriptEnvelope()"]
     SR["ScriptResult (Interface)"]
     FE["FMScriptError (Class)"]
@@ -80,6 +97,7 @@ graph LR
   P -- "if scriptError == '0'" --> SR
   P -- "if scriptError != '0'" --> FE
 ```
+
 Sources: [src/scripts.ts:131-160](), [src/errors.ts:17-18]()
 
 ---
@@ -88,7 +106,7 @@ Sources: [src/scripts.ts:131-160](), [src/errors.ts:17-18]()
 
 The script execution system is powered by the `ScriptInvoker` class, which manages URL construction and HTTP request dispatching.
 
-*   **`ScriptOptions`**: Allows passing a `parameter` (mapped to `scriptParameter` in the JSON body) and an `AbortSignal` for cancellation [src/scripts.ts:27-34]().
+*   **`ScriptOptions`**: Allows passing a `parameter` (mapped to `scriptParameterValue` in the JSON body) and an `AbortSignal` for cancellation [src/scripts.ts:27-34]().
 *   **`ScriptInvoker`**: The internal engine that handles path encoding and response unwrapping [src/scripts.ts:76-123]().
 *   **Convenience Helpers**: `runScriptAtDatabase`, `runScriptAtEntitySet`, and `runScriptAtEntity` provide simplified internal access for the client classes [src/scripts.ts:184-212]().
 

@@ -9,9 +9,10 @@
  * extraction to stay within the bundle budget (~1 KB gzipped).
  */
 
-import { FMODataError } from './errors.js'
+import { FMSODataError } from './errors.js'
 import { executeRequest, type HttpClientContext } from './http.js'
 import type { RequestOptions } from './types.js'
+import { parseServerVersion, type FMServerVersion } from '@fms-odata/spec-ts'
 
 /** Property on an entity type (field in FileMaker). */
 export interface EdmProperty {
@@ -48,6 +49,10 @@ export interface ODataMetadata {
   entityTypes: EdmEntityType[]
   entitySets: EdmEntitySet[]
   actions: EdmAction[]
+  /** Product version string extracted from Org.OData.Core.V1.ProductVersion annotation (if present). */
+  productVersion?: string
+  /** Full parsed server version (major.minor.patch + raw), if detected from $metadata. */
+  serverVersion?: FMServerVersion
   /** Original XML, for debugging and forward compatibility. */
   raw: string
 }
@@ -201,6 +206,23 @@ function parseEntitySet(xml: string): EdmEntitySet {
   }
 }
 
+/**
+ * @internal — extract the FileMaker Server version from the metadata XML using
+ * the multi-strategy parser from @fms-odata/spec-ts.
+ *
+ * Detection strategies (in priority order):
+ * 1a. Org.OData.Core.V1.ProductVersion annotation with String attribute
+ * 1b. Same as 1a but with reversed attribute order
+ * 1c. ServerVersion annotation (FM 26+, e.g. "OData Engine 26.0.1")
+ * 1d. Same as 1c but with reversed attribute order
+ * 2.  Generic fallback: any annotation term containing "Version" with major >= 17
+ *
+ * Returns the full FMServerVersion object, or undefined if not found.
+ */
+function extractServerVersion(xml: string): FMServerVersion | undefined {
+  return parseServerVersion(xml) ?? undefined
+}
+
 /** @internal — parse <Action Name="...">[...parameters...]</Action> */
 function parseAction(xml: string): EdmAction {
   const name = getAttr(xml, 'Name') ?? ''
@@ -222,7 +244,7 @@ function parseAction(xml: string): EdmAction {
 
 /**
  * @internal — parse raw CSDL XML into ODataMetadata.
- * Throws FMODataError for malformed XML.
+ * Throws FMSODataError for malformed XML.
  */
 export function parseMetadata(xml: string): ODataMetadata {
   try {
@@ -262,16 +284,27 @@ export function parseMetadata(xml: string): ODataMetadata {
       actions.push(parseAction(a))
     }
 
-    return {
+    // Extract server version using the multi-strategy parser from @fms-odata/spec-ts.
+    // Handles ProductVersion, ServerVersion (FM 26+), reversed attribute order,
+    // and a generic fallback for non-standard annotation terms.
+    const serverVersion = extractServerVersion(xml)
+
+    const result: ODataMetadata = {
       namespace,
       entityTypes,
       entitySets,
       actions,
       raw: xml,
     }
+    if (serverVersion) {
+      result.serverVersion = serverVersion
+      // Keep productVersion for backward compatibility (raw string only)
+      result.productVersion = serverVersion.raw
+    }
+    return result
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
-    throw new FMODataError(`Failed to parse $metadata: ${message}`, {
+    throw new FMSODataError(`Failed to parse $metadata: ${message}`, {
       status: 0,
       odataError: xml.slice(0, 500),
     })
@@ -296,7 +329,7 @@ export async function fetchMetadataXml(
 
 /**
  * Metadata fetcher bound to a client. Caches by default; pass `refresh: true` to bypass.
- * @internal — exported for testing; use via `FMOData#metadata()`.
+ * @internal — exported for testing; use via `FMSOData#metadata()`.
  */
 export class MetadataFetcher {
   private _cache: Promise<ODataMetadata> | undefined

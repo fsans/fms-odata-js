@@ -8,12 +8,24 @@
  *   POST /<db>/<EntitySet>/Script.<name>           // entity-set context
  *   POST /<db>/<EntitySet>(<key>)/Script.<name>    // single-record context
  *
- * The optional parameter is sent as `{ "scriptParameter": "<string>" }`. The
- * response envelope is `{ "scriptResult": "...", "scriptError": "0" }`; a
- * non-zero `scriptError` becomes an `FMScriptError`.
+ * Starting with FileMaker Server 2026 (v26), scripts can also be invoked by
+ * their immutable FMSID instead of the name:
+ *
+ *   POST /<db>/Script.FMSID:<id>                   // database-level
+ *   POST /<db>/<EntitySet>/Script.FMSID:<id>       // entity-set context
+ *   POST /<db>/<EntitySet>(<key>)/Script.FMSID:<id> // single-record context
+ *
+ * The optional parameter is sent as `{ "scriptParameterValue": ... }` (string,
+ * number or JSON object). The response envelope depends on the FMS version:
+ * older servers reply `{ "scriptResult": "...", "scriptError": "0" }`, while
+ * FMS v26+ nests the result as
+ * `{ "scriptResult": { "code": 0, "resultParameter": "...", "message": "..." } }`.
+ * A non-zero error code becomes an `FMScriptError`.
+ *
+ * @see https://github.com/fsans/fms-odata-spec/blob/main/docs/06-scripts.md
  */
 
-import type { FMOData } from './client.js'
+import type { FMSOData } from './client.js'
 import { FMScriptError } from './errors.js'
 import { executeJson } from './http.js'
 import type { RequestOptions } from './types.js'
@@ -23,14 +35,20 @@ import {
   type ODataLiteral,
 } from './url.js'
 
+/** Script identifier: either by name or by FMSID (v26+). */
+export type ScriptIdentifier =
+  | { type: 'name'; name: string }
+  | { type: 'fmsid'; id: number }
+
 /** Options accepted by a script invocation. */
 export interface ScriptOptions extends RequestOptions {
   /**
-   * Optional script parameter. Serialized to the FMS `scriptParameter` field
-   * in the request body. If omitted, the body is empty and the script runs
-   * with no parameter (FileMaker's `Get(ScriptParameter)` returns empty).
+   * Optional script parameter. Serialized to the FMS `scriptParameterValue`
+   * field in the request body. FMS accepts a string, a number or a JSON
+   * object. If omitted, the body is empty and the script runs with no
+   * parameter (FileMaker's `Get(ScriptParameter)` returns empty).
    */
-  parameter?: string
+  parameter?: string | number | object
 }
 
 /**
@@ -69,16 +87,16 @@ export interface ScriptScope {
 }
 
 /**
- * Low-level handle used internally by `FMOData#script`, `Query#script`, and
+ * Low-level handle used internally by `FMSOData#script`, `Query#script`, and
  * `EntityRef#script`. Exposed so advanced callers can build their own
  * invocation paths if needed.
  */
 export class ScriptInvoker {
-  /** @internal */ readonly _client: FMOData
+  /** @internal */ readonly _client: FMSOData
   readonly entitySet: string | undefined
   readonly key: ODataLiteral | undefined
 
-  constructor(client: FMOData, scope: ScriptScope = {}) {
+  constructor(client: FMSOData, scope: ScriptScope = {}) {
     this._client = client
     if (scope.entitySet !== undefined) this.entitySet = scope.entitySet
     if (scope.key !== undefined) this.key = scope.key
@@ -87,8 +105,18 @@ export class ScriptInvoker {
   /** Build the absolute URL for invoking `name` at this scope. */
   url(name: string): string {
     if (!name) throw new TypeError('ScriptInvoker: script name is required')
+    return this._urlForSegment(`Script.${encodePathSegment(name)}`)
+  }
+
+  /** Build the absolute URL for invoking by FMSID at this scope. */
+  urlById(fmsid: number): string {
+    if (!Number.isFinite(fmsid)) throw new TypeError('ScriptInvoker: fmsid must be a finite number')
+    return this._urlForSegment(`Script.FMSID:${fmsid}`)
+  }
+
+  /** @internal — build URL from a script path segment. */
+  private _urlForSegment(scriptSegment: string): string {
     const base = this._client.baseUrl
-    const scriptSegment = `Script.${encodePathSegment(name)}`
     if (this.entitySet === undefined) {
       return `${base}/${scriptSegment}`
     }
@@ -99,14 +127,32 @@ export class ScriptInvoker {
     return `${base}/${setSegment}(${formatKey(this.key)})/${scriptSegment}`
   }
 
-  /** Invoke the script. Resolves to a `ScriptResult` on success. */
+  /** Invoke the script by name. Resolves to a `ScriptResult` on success. */
   async run(name: string, opts: ScriptOptions = {}): Promise<ScriptResult> {
-    const url = this.url(name)
+    return this._runAtUrl(this.url(name), opts)
+  }
+
+  /**
+   * Invoke the script by its immutable FMSID.
+   *
+   * Requires FileMaker Server 2026+ (v26). Use `db.hasFeature('scriptsByFMSID')`
+   * to check before calling.
+   *
+   * ```ts
+   * const result = await db.scriptById(42, { parameter: 'hello' })
+   * ```
+   */
+  async runById(fmsid: number, opts: ScriptOptions = {}): Promise<ScriptResult> {
+    return this._runAtUrl(this.urlById(fmsid), opts)
+  }
+
+  /** @internal — execute a script POST at the given URL. */
+  private async _runAtUrl(url: string, opts: ScriptOptions): Promise<ScriptResult> {
     const headers: Record<string, string> = {}
     let body: string | undefined
     if (opts.parameter !== undefined) {
       headers['Content-Type'] = 'application/json'
-      body = JSON.stringify({ scriptParameter: opts.parameter })
+      body = JSON.stringify({ scriptParameterValue: opts.parameter })
     }
 
     const method = 'POST'
@@ -136,14 +182,44 @@ export function parseScriptEnvelope(
   // tolerate both shapes by looking for the fields at depth 0 or 1.
   const envelope = extractEnvelope(raw)
 
-  const scriptError =
-    envelope.scriptError !== undefined ? String(envelope.scriptError) : '0'
-  const scriptResult =
-    envelope.scriptResult !== undefined ? String(envelope.scriptResult) : undefined
+  // FMS v26+ wraps the result as: {"scriptResult": {"code": 0, "resultParameter": "..."}}
+  // Older FMS uses flat: {"scriptResult": "...", "scriptError": "0"}
+  const rawResult = envelope.scriptResult
+  let scriptResult: string | undefined
+  let scriptError: string
+  let fmsMessage: string | undefined
+
+  if (
+    rawResult !== null &&
+    typeof rawResult === 'object' &&
+    ('code' in rawResult || 'resultParameter' in rawResult)
+  ) {
+    // Nested envelope (FMS v26+): code + resultParameter (+ message) inside scriptResult
+    const nested = rawResult as { code?: unknown; resultParameter?: unknown; message?: unknown }
+    scriptError = nested.code !== undefined ? String(nested.code) : '0'
+    scriptResult =
+      nested.resultParameter !== undefined
+        ? typeof nested.resultParameter === 'string'
+          ? nested.resultParameter
+          : JSON.stringify(nested.resultParameter)
+        : undefined
+    if (typeof nested.message === 'string') fmsMessage = nested.message
+  } else {
+    // Flat envelope (older FMS): scriptResult is a string, scriptError is a sibling
+    scriptError = envelope.scriptError !== undefined ? String(envelope.scriptError) : '0'
+    scriptResult =
+      rawResult !== undefined
+        ? typeof rawResult === 'string'
+          ? rawResult
+          : JSON.stringify(rawResult)
+        : undefined
+  }
 
   if (scriptError !== '0') {
     throw new FMScriptError(
-      `FileMaker script error ${scriptError}`,
+      fmsMessage
+        ? `FileMaker script error ${scriptError}: ${fmsMessage}`
+        : `FileMaker script error ${scriptError}`,
       {
         status: 200,
         scriptError,
@@ -182,16 +258,25 @@ function extractEnvelope(raw: unknown): {
 
 /** @internal — convenience factory used by client/query/entity helpers. */
 export function runScriptAtDatabase(
-  client: FMOData,
+  client: FMSOData,
   name: string,
   opts?: ScriptOptions,
 ): Promise<ScriptResult> {
   return new ScriptInvoker(client).run(name, opts)
 }
 
+/** @internal — convenience factory for FMSID-based invocation. */
+export function runScriptByIdAtDatabase(
+  client: FMSOData,
+  fmsid: number,
+  opts?: ScriptOptions,
+): Promise<ScriptResult> {
+  return new ScriptInvoker(client).runById(fmsid, opts)
+}
+
 /** @internal */
 export function runScriptAtEntitySet(
-  client: FMOData,
+  client: FMSOData,
   entitySet: string,
   name: string,
   opts?: ScriptOptions,
@@ -201,7 +286,7 @@ export function runScriptAtEntitySet(
 
 /** @internal */
 export function runScriptAtEntity(
-  client: FMOData,
+  client: FMSOData,
   entitySet: string,
   key: ODataLiteral,
   name: string,

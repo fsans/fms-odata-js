@@ -10,6 +10,7 @@
  */
 import { type HttpClientContext } from './http.js';
 import type { RequestOptions } from './types.js';
+import { type FMServerVersion } from '@fms-odata/spec-ts';
 /** Property on an entity type (field in FileMaker). */
 export interface EdmProperty {
     name: string;
@@ -48,6 +49,10 @@ export interface ODataMetadata {
     entityTypes: EdmEntityType[];
     entitySets: EdmEntitySet[];
     actions: EdmAction[];
+    /** Product version string extracted from Org.OData.Core.V1.ProductVersion annotation (if present). */
+    productVersion?: string;
+    /** Full parsed server version (major.minor.patch + raw), if detected from $metadata. */
+    serverVersion?: FMServerVersion;
     /** Original XML, for debugging and forward compatibility. */
     raw: string;
 }
@@ -58,7 +63,7 @@ export interface MetadataOptions extends RequestOptions {
 }
 /**
  * @internal — parse raw CSDL XML into ODataMetadata.
- * Throws FMODataError for malformed XML.
+ * Throws FMSODataError for malformed XML.
  */
 export declare function parseMetadata(xml: string): ODataMetadata;
 /**
@@ -67,7 +72,7 @@ export declare function parseMetadata(xml: string): ODataMetadata;
 export declare function fetchMetadataXml(ctx: HttpClientContext, baseUrl: string, opts?: RequestOptions): Promise<string>;
 /**
  * Metadata fetcher bound to a client. Caches by default; pass `refresh: true` to bypass.
- * @internal — exported for testing; use via `FMOData#metadata()`.
+ * @internal — exported for testing; use via `FMSOData#metadata()`.
  */
 export declare class MetadataFetcher {
     private _ctx;

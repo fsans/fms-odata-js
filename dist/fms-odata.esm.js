@@ -1,8 +1,8 @@
 // src/errors.ts
-var FMODataError = class extends Error {
+var FMSODataError = class extends Error {
   constructor(message, init) {
     super(message);
-    this.name = "FMODataError";
+    this.name = "FMSODataError";
     this.status = init.status;
     if (init.code !== void 0) this.code = init.code;
     if (init.odataError !== void 0) this.odataError = init.odataError;
@@ -39,9 +39,9 @@ async function parseErrorResponse(res, request) {
     if (codeMatch?.[1]) code = codeMatch[1];
     if (msgMatch?.[1]) message = msgMatch[1];
   }
-  return new FMODataError(message, { status, ...code !== void 0 ? { code } : {}, odataError, request });
+  return new FMSODataError(message, { status, ...code !== void 0 ? { code } : {}, odataError, request });
 }
-var FMScriptError = class extends FMODataError {
+var FMScriptError = class extends FMSODataError {
   constructor(message, init) {
     super(message, {
       status: init.status,
@@ -54,13 +54,19 @@ var FMScriptError = class extends FMODataError {
     if (init.scriptResult !== void 0) this.scriptResult = init.scriptResult;
   }
 };
+function isFMSODataError(err) {
+  return err instanceof FMSODataError;
+}
+function isFMScriptError(err) {
+  return err instanceof FMScriptError;
+}
 
 // src/http.ts
 var AUTH_SCHEME_RE = /^(basic|bearer|negotiate|digest)\s+\S/i;
 async function resolveAuthHeader(provider) {
   const raw = typeof provider === "function" ? await provider() : provider;
   if (typeof raw !== "string" || raw.length === 0) {
-    throw new TypeError("fm-odata-js: token resolver produced an empty value");
+    throw new TypeError("fms-odata-js: token resolver produced an empty value");
   }
   return AUTH_SCHEME_RE.test(raw) ? raw : `Bearer ${raw}`;
 }
@@ -68,6 +74,9 @@ function basicAuth(user, password) {
   const raw = `${user}:${password}`;
   const b64 = typeof Buffer !== "undefined" ? Buffer.from(raw, "utf8").toString("base64") : btoa(unescape(encodeURIComponent(raw)));
   return `Basic ${b64}`;
+}
+function bearerAuth(token) {
+  return `Bearer ${token}`;
 }
 function combineSignals(signals) {
   const filtered = signals.filter((s) => s !== void 0);
@@ -148,7 +157,7 @@ async function executeJson(ctx, url, opts = {}) {
     try {
       return JSON.parse(text);
     } catch {
-      throw new FMODataError(`Expected JSON response, got "${ctype || "no content-type"}"`, {
+      throw new FMSODataError(`Expected JSON response, got "${ctype || "no content-type"}"`, {
         status: res.status,
         odataError: text,
         request: { url, method: opts.method ?? "GET" }
@@ -185,7 +194,7 @@ function encodePathSegment(s) {
   return encodeURIComponent(s);
 }
 function odataEncode(v) {
-  return encodeURIComponent(v).replace(/%2C/gi, ",").replace(/%24/g, "$").replace(/%3D/g, "=").replace(/%3B/g, ";");
+  return encodeURIComponent(v).replace(/%2C/gi, ",").replace(/%24/g, "$").replace(/%3D/g, "=").replace(/%3B/g, ";").replace(/%28/g, "(").replace(/%29/g, ")");
 }
 function buildQueryString(params) {
   const parts = [];
@@ -197,6 +206,12 @@ function buildQueryString(params) {
 }
 
 // src/batch.ts
+function utf8ByteLength(str) {
+  if (typeof TextEncoder !== "undefined") {
+    return new TextEncoder().encode(str).byteLength;
+  }
+  return Buffer.byteLength(str, "utf8");
+}
 function generateBoundary(prefix) {
   const uuid = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   return `${prefix}_${uuid}`;
@@ -353,8 +368,6 @@ var Batch = class {
         lines.push("Content-Transfer-Encoding: binary");
         lines.push("");
         lines.push(`${op.method} ${op.path} HTTP/1.1`);
-        lines.push("Accept: application/json");
-        lines.push("");
       } else if (part.type === "changeset") {
         const cs = part.content;
         const csBoundary = generateBoundary("changeset");
@@ -371,8 +384,9 @@ var Batch = class {
               lines.push(`${k}: ${v}`);
             }
           }
-          lines.push("");
           if (op.body) {
+            lines.push(`Content-Length: ${utf8ByteLength(op.body)}`);
+            lines.push("");
             lines.push(op.body);
           }
         }
@@ -499,6 +513,387 @@ var Batch = class {
   }
 };
 
+// node_modules/@fms-odata/spec-ts/dist/versions.js
+var FM_VERSION_NAMES = {
+  "20": "Claris FileMaker 2023",
+  "21": "Claris FileMaker 2024",
+  "22": "Claris FileMaker 2025",
+  "26": "Claris FileMaker 2026",
+  future: "Future / next"
+};
+var ODATA_PROTOCOL_VERSION = "4.01";
+var FM_VERSION_MATRIX = {
+  "20": {
+    major: "20",
+    name: "Claris FileMaker 2023",
+    releaseYear: 2023,
+    internalVersion: "20.x",
+    status: "supported",
+    odataProtocolVersion: "4.0",
+    features: {
+      serviceDocument: true,
+      metadata: true,
+      databaseListing: true,
+      tableListing: true,
+      recordCRUD: true,
+      recordReferences: true,
+      crossJoin: true,
+      batch: true,
+      scripts: true,
+      scriptsByFMSID: false,
+      scriptListing: false,
+      containerBinaryUpload: true,
+      containerBase64Upload: true,
+      containerDownload: true,
+      schemaModification: true,
+      webhooks: false,
+      webhookQueryHeaders: false,
+      applyAggregation: false,
+      typeCasting: false,
+      parameterizedFilters: false,
+      simplifiedQuerySyntax: false,
+      nestedQueries: false,
+      batchPreferenceInheritance: false,
+      metadataFiltering: false,
+      immutableIdUrls: false,
+      fmComment: false,
+      aiAnnotation: false,
+      computedAnnotation: false,
+      serverVersionAnnotation: false,
+      enrichedFMComment: false,
+      authBasic: true,
+      authOAuth: false
+    },
+    queryOptions: {
+      $filter: true,
+      $select: true,
+      $orderby: true,
+      $top: true,
+      $skip: true,
+      $expand: true,
+      $count: true,
+      $apply: false,
+      $search: false,
+      $compute: false
+    }
+  },
+  "21": {
+    major: "21",
+    name: "Claris FileMaker 2024",
+    releaseYear: 2024,
+    internalVersion: "21.x",
+    status: "supported",
+    odataProtocolVersion: "4.01",
+    features: {
+      serviceDocument: true,
+      metadata: true,
+      databaseListing: true,
+      tableListing: true,
+      recordCRUD: true,
+      recordReferences: true,
+      crossJoin: true,
+      batch: true,
+      scripts: true,
+      scriptsByFMSID: true,
+      scriptListing: false,
+      containerBinaryUpload: true,
+      containerBase64Upload: true,
+      containerDownload: true,
+      schemaModification: true,
+      webhooks: false,
+      webhookQueryHeaders: false,
+      applyAggregation: false,
+      typeCasting: true,
+      parameterizedFilters: true,
+      simplifiedQuerySyntax: true,
+      nestedQueries: true,
+      batchPreferenceInheritance: true,
+      metadataFiltering: false,
+      immutableIdUrls: false,
+      fmComment: true,
+      aiAnnotation: true,
+      computedAnnotation: false,
+      serverVersionAnnotation: false,
+      enrichedFMComment: false,
+      authBasic: true,
+      authOAuth: true
+    },
+    queryOptions: {
+      $filter: true,
+      $select: true,
+      $orderby: true,
+      $top: true,
+      $skip: true,
+      $expand: true,
+      $count: true,
+      $apply: false,
+      $search: false,
+      $compute: false
+    }
+  },
+  "22": {
+    major: "22",
+    name: "Claris FileMaker 2025",
+    releaseYear: 2025,
+    internalVersion: "22.x",
+    status: "supported",
+    odataProtocolVersion: "4.01",
+    features: {
+      serviceDocument: true,
+      metadata: true,
+      databaseListing: true,
+      tableListing: true,
+      recordCRUD: true,
+      recordReferences: true,
+      crossJoin: true,
+      batch: true,
+      scripts: true,
+      scriptsByFMSID: true,
+      scriptListing: false,
+      containerBinaryUpload: true,
+      containerBase64Upload: true,
+      containerDownload: true,
+      schemaModification: true,
+      webhooks: true,
+      webhookQueryHeaders: true,
+      applyAggregation: true,
+      typeCasting: true,
+      parameterizedFilters: true,
+      simplifiedQuerySyntax: true,
+      nestedQueries: true,
+      batchPreferenceInheritance: true,
+      metadataFiltering: true,
+      immutableIdUrls: false,
+      fmComment: true,
+      aiAnnotation: true,
+      computedAnnotation: false,
+      serverVersionAnnotation: false,
+      enrichedFMComment: false,
+      authBasic: true,
+      authOAuth: true
+    },
+    queryOptions: {
+      $filter: true,
+      $select: true,
+      $orderby: true,
+      $top: true,
+      $skip: true,
+      $expand: true,
+      $count: true,
+      $apply: true,
+      $search: false,
+      $compute: false
+    }
+  },
+  "26": {
+    major: "26",
+    name: "Claris FileMaker 2026",
+    releaseYear: 2026,
+    internalVersion: "26.x",
+    status: "current",
+    odataProtocolVersion: "4.01",
+    features: {
+      serviceDocument: true,
+      metadata: true,
+      databaseListing: true,
+      tableListing: true,
+      recordCRUD: true,
+      recordReferences: true,
+      crossJoin: true,
+      batch: true,
+      scripts: true,
+      scriptsByFMSID: true,
+      scriptListing: true,
+      containerBinaryUpload: true,
+      containerBase64Upload: true,
+      containerDownload: true,
+      schemaModification: true,
+      webhooks: true,
+      webhookQueryHeaders: true,
+      applyAggregation: true,
+      typeCasting: true,
+      parameterizedFilters: true,
+      simplifiedQuerySyntax: true,
+      nestedQueries: true,
+      batchPreferenceInheritance: true,
+      metadataFiltering: true,
+      immutableIdUrls: true,
+      fmComment: true,
+      aiAnnotation: true,
+      computedAnnotation: true,
+      serverVersionAnnotation: true,
+      enrichedFMComment: true,
+      authBasic: true,
+      authOAuth: true
+    },
+    queryOptions: {
+      $filter: true,
+      $select: true,
+      $orderby: true,
+      $top: true,
+      $skip: true,
+      $expand: true,
+      $count: true,
+      $apply: true,
+      $search: false,
+      $compute: false
+    }
+  },
+  future: {
+    major: "future",
+    name: "Future / next",
+    releaseYear: null,
+    internalVersion: "unknown",
+    status: "future",
+    odataProtocolVersion: "4.01",
+    features: {
+      serviceDocument: true,
+      metadata: true,
+      databaseListing: true,
+      tableListing: true,
+      recordCRUD: true,
+      recordReferences: true,
+      crossJoin: true,
+      batch: true,
+      scripts: true,
+      scriptsByFMSID: true,
+      scriptListing: true,
+      containerBinaryUpload: true,
+      containerBase64Upload: true,
+      containerDownload: true,
+      schemaModification: true,
+      webhooks: true,
+      webhookQueryHeaders: true,
+      applyAggregation: true,
+      typeCasting: true,
+      parameterizedFilters: true,
+      simplifiedQuerySyntax: true,
+      nestedQueries: true,
+      batchPreferenceInheritance: true,
+      metadataFiltering: true,
+      immutableIdUrls: true,
+      fmComment: true,
+      aiAnnotation: true,
+      computedAnnotation: true,
+      serverVersionAnnotation: true,
+      enrichedFMComment: true,
+      authBasic: true,
+      authOAuth: true
+    },
+    queryOptions: {
+      $filter: true,
+      $select: true,
+      $orderby: true,
+      $top: true,
+      $skip: true,
+      $expand: true,
+      $count: true,
+      $apply: true,
+      $search: false,
+      $compute: false
+    }
+  }
+};
+function hasFeature(version, feature) {
+  return FM_VERSION_MATRIX[version]?.features[feature] ?? false;
+}
+function hasQueryOption(version, option) {
+  return FM_VERSION_MATRIX[version]?.queryOptions[option] ?? false;
+}
+function minVersionForFeature(feature) {
+  const order = ["20", "21", "22", "26"];
+  for (const v of order) {
+    if (FM_VERSION_MATRIX[v].features[feature])
+      return v;
+  }
+  return null;
+}
+
+// node_modules/@fms-odata/spec-ts/dist/metadata.js
+function parseVersionString(raw) {
+  const m = raw.trim().match(/(\d+)\.(\d+)\.(\d+)/);
+  if (!m)
+    return null;
+  return {
+    major: parseInt(m[1], 10),
+    minor: parseInt(m[2], 10),
+    patch: parseInt(m[3], 10),
+    raw: raw.trim()
+  };
+}
+function parseServerVersion(metadataXml) {
+  if (!metadataXml || typeof metadataXml !== "string")
+    return null;
+  const annotationMatch = metadataXml.match(/Term\s*=\s*["']Org\.OData\.Core\.V1\.ProductVersion["'][^>]*String\s*=\s*["']([^"']+)["']/);
+  if (annotationMatch) {
+    const v = parseVersionString(annotationMatch[1]);
+    if (v)
+      return v;
+  }
+  const annotationMatchRev = metadataXml.match(/String\s*=\s*["']([^"']+)["'][^>]*Term\s*=\s*["']Org\.OData\.Core\.V1\.ProductVersion["']/);
+  if (annotationMatchRev) {
+    const v = parseVersionString(annotationMatchRev[1]);
+    if (v)
+      return v;
+  }
+  const serverVersionMatch = metadataXml.match(/Term\s*=\s*["']ServerVersion["'][^>]*String\s*=\s*["']([^"']+)["']/i);
+  if (serverVersionMatch) {
+    const v = parseVersionString(serverVersionMatch[1]);
+    if (v && v.major >= 17)
+      return v;
+  }
+  const serverVersionMatchRev = metadataXml.match(/String\s*=\s*["']([^"']+)["'][^>]*Term\s*=\s*["']ServerVersion["']/i);
+  if (serverVersionMatchRev) {
+    const v = parseVersionString(serverVersionMatchRev[1]);
+    if (v && v.major >= 17)
+      return v;
+  }
+  const genericMatch = metadataXml.match(/Term\s*=\s*["'][^"']*Version[^"']*["'][^>]*String\s*=\s*["'][^"']*?(\d{2,}\.\d+\.\d+(?:\.\d+)?)[^"']*?["']/i);
+  if (genericMatch) {
+    const v = parseVersionString(genericMatch[1]);
+    if (v && v.major >= 17)
+      return v;
+  }
+  return null;
+}
+
+// node_modules/@fms-odata/spec-ts/dist/schema.js
+var FIELD_TYPES = [
+  "NUMERIC",
+  "DECIMAL",
+  "INT",
+  "DATE",
+  "TIME",
+  "TIMESTAMP",
+  "VARCHAR",
+  "CHARACTER VARYING",
+  "BLOB",
+  "VARBINARY",
+  "LONGVARBINARY",
+  "BINARY VARYING"
+];
+var FIELD_DEFAULTS = [
+  "USER",
+  "USERNAME",
+  "CURRENT_USER",
+  "CURRENT_DATE",
+  "CURDATE",
+  "CURRENT_TIME",
+  "CURTIME",
+  "CURRENT_TIMESTAMP",
+  "CURTIMESTAMP"
+];
+function parseFieldType(typeStr) {
+  const lengthMatch = typeStr.match(/\((\d+)\)/);
+  const repMatch = typeStr.match(/\[(\d+)\]/);
+  const baseType = typeStr.replace(/\(.*?\)/, "").replace(/\[.*?\]/, "").trim();
+  return {
+    baseType,
+    length: lengthMatch ? parseInt(lengthMatch[1], 10) : void 0,
+    repetitions: repMatch ? parseInt(repMatch[1], 10) : void 0
+  };
+}
+
 // src/metadata.ts
 function parseBoolAttr(value, defaultValue) {
   if (value === void 0) return defaultValue;
@@ -608,6 +1003,9 @@ function parseEntitySet(xml) {
     entityType: attrs.EntityType ?? ""
   };
 }
+function extractServerVersion(xml) {
+  return parseServerVersion(xml) ?? void 0;
+}
 function parseAction(xml) {
   const name = getAttr(xml, "Name") ?? "";
   const attrs = getAttrs(xml);
@@ -651,16 +1049,22 @@ function parseMetadata(xml) {
     for (const a of findElements(schemaInner, "Action")) {
       actions.push(parseAction(a));
     }
-    return {
+    const serverVersion = extractServerVersion(xml);
+    const result = {
       namespace,
       entityTypes,
       entitySets,
       actions,
       raw: xml
     };
+    if (serverVersion) {
+      result.serverVersion = serverVersion;
+      result.productVersion = serverVersion.raw;
+    }
+    return result;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    throw new FMODataError(`Failed to parse $metadata: ${message}`, {
+    throw new FMSODataError(`Failed to parse $metadata: ${message}`, {
       status: 0,
       odataError: xml.slice(0, 500)
     });
@@ -965,8 +1369,16 @@ var ScriptInvoker = class {
   /** Build the absolute URL for invoking `name` at this scope. */
   url(name) {
     if (!name) throw new TypeError("ScriptInvoker: script name is required");
+    return this._urlForSegment(`Script.${encodePathSegment(name)}`);
+  }
+  /** Build the absolute URL for invoking by FMSID at this scope. */
+  urlById(fmsid) {
+    if (!Number.isFinite(fmsid)) throw new TypeError("ScriptInvoker: fmsid must be a finite number");
+    return this._urlForSegment(`Script.FMSID:${fmsid}`);
+  }
+  /** @internal — build URL from a script path segment. */
+  _urlForSegment(scriptSegment) {
     const base = this._client.baseUrl;
-    const scriptSegment = `Script.${encodePathSegment(name)}`;
     if (this.entitySet === void 0) {
       return `${base}/${scriptSegment}`;
     }
@@ -976,14 +1388,30 @@ var ScriptInvoker = class {
     }
     return `${base}/${setSegment}(${formatKey(this.key)})/${scriptSegment}`;
   }
-  /** Invoke the script. Resolves to a `ScriptResult` on success. */
+  /** Invoke the script by name. Resolves to a `ScriptResult` on success. */
   async run(name, opts = {}) {
-    const url = this.url(name);
+    return this._runAtUrl(this.url(name), opts);
+  }
+  /**
+   * Invoke the script by its immutable FMSID.
+   *
+   * Requires FileMaker Server 2026+ (v26). Use `db.hasFeature('scriptsByFMSID')`
+   * to check before calling.
+   *
+   * ```ts
+   * const result = await db.scriptById(42, { parameter: 'hello' })
+   * ```
+   */
+  async runById(fmsid, opts = {}) {
+    return this._runAtUrl(this.urlById(fmsid), opts);
+  }
+  /** @internal — execute a script POST at the given URL. */
+  async _runAtUrl(url, opts) {
     const headers = {};
     let body;
     if (opts.parameter !== void 0) {
       headers["Content-Type"] = "application/json";
-      body = JSON.stringify({ scriptParameter: opts.parameter });
+      body = JSON.stringify({ scriptParameterValue: opts.parameter });
     }
     const method = "POST";
     const json = await executeJson(this._client._ctx, url, {
@@ -998,11 +1426,22 @@ var ScriptInvoker = class {
 };
 function parseScriptEnvelope(raw, request) {
   const envelope = extractEnvelope(raw);
-  const scriptError = envelope.scriptError !== void 0 ? String(envelope.scriptError) : "0";
-  const scriptResult = envelope.scriptResult !== void 0 ? String(envelope.scriptResult) : void 0;
+  const rawResult = envelope.scriptResult;
+  let scriptResult;
+  let scriptError;
+  let fmsMessage;
+  if (rawResult !== null && typeof rawResult === "object" && ("code" in rawResult || "resultParameter" in rawResult)) {
+    const nested = rawResult;
+    scriptError = nested.code !== void 0 ? String(nested.code) : "0";
+    scriptResult = nested.resultParameter !== void 0 ? typeof nested.resultParameter === "string" ? nested.resultParameter : JSON.stringify(nested.resultParameter) : void 0;
+    if (typeof nested.message === "string") fmsMessage = nested.message;
+  } else {
+    scriptError = envelope.scriptError !== void 0 ? String(envelope.scriptError) : "0";
+    scriptResult = rawResult !== void 0 ? typeof rawResult === "string" ? rawResult : JSON.stringify(rawResult) : void 0;
+  }
   if (scriptError !== "0") {
     throw new FMScriptError(
-      `FileMaker script error ${scriptError}`,
+      fmsMessage ? `FileMaker script error ${scriptError}: ${fmsMessage}` : `FileMaker script error ${scriptError}`,
       {
         status: 200,
         scriptError,
@@ -1034,6 +1473,9 @@ function extractEnvelope(raw) {
 }
 function runScriptAtDatabase(client, name, opts) {
   return new ScriptInvoker(client).run(name, opts);
+}
+function runScriptByIdAtDatabase(client, fmsid, opts) {
+  return new ScriptInvoker(client).runById(fmsid, opts);
 }
 function runScriptAtEntitySet(client, entitySet, name, opts) {
   return new ScriptInvoker(client, { entitySet }).run(name, opts);
@@ -1110,7 +1552,7 @@ var EntityRef = class {
     });
     return json;
   }
-  /** `DELETE` the entity. Resolves on success; throws `FMODataError` otherwise. */
+  /** `DELETE` the entity. Resolves on success; throws `FMSODataError` otherwise. */
   async delete(opts = {}) {
     const headers = {};
     if (opts.ifMatch) headers["If-Match"] = opts.ifMatch;
@@ -1168,6 +1610,121 @@ var EntityRef = class {
       accept: "none",
       ...opts.signal ? { signal: opts.signal } : {}
     });
+  }
+  // -------------------------------------------------------------------------
+  // Record references ($ref) — OData standard, supported since FMS 19
+  // -------------------------------------------------------------------------
+  /**
+   * Get the references for a navigation property on this record.
+   *
+   * `GET /<EntitySet>(<key>)/<navProperty>/$ref`
+   *
+   * Returns an array of entity references. For a single-valued navigation
+   * property, the array has at most one element.
+   *
+   * @example
+   * ```ts
+   * const refs = await db.from('contact').byKey(7).getRefs('addresses')
+   * // [{ '@odata.id': 'https://fms.example.com/fmi/odata/v4/DB/address(1)' }, ...]
+   * ```
+   */
+  async getRefs(navProperty, opts = {}) {
+    const url = `${this.toURL()}/${encodePathSegment(navProperty)}/$ref`;
+    const json = await executeJson(
+      this._client._ctx,
+      url,
+      {
+        method: "GET",
+        accept: "json",
+        ...opts.signal ? { signal: opts.signal } : {}
+      }
+    );
+    if (json?.value) return json.value;
+    if (json?.["@odata.id"]) return [json];
+    return [];
+  }
+  /**
+   * Add a reference to a related record via a navigation property.
+   *
+   * `POST /<EntitySet>(<key>)/<navProperty>/$ref`
+   *
+   * For single-valued navigation properties, use `setRef()` instead (PATCH).
+   *
+   * @example
+   * ```ts
+   * await db.from('contact').byKey(7).addRef('addresses', 42)
+   * ```
+   */
+  async addRef(navProperty, relatedKey, opts = {}) {
+    const url = `${this.toURL()}/${encodePathSegment(navProperty)}/$ref`;
+    const headers = { "Content-Type": "application/json" };
+    if (opts.ifMatch) headers["If-Match"] = opts.ifMatch;
+    const body = JSON.stringify({ "@odata.id": this._refId(navProperty, relatedKey) });
+    await executeRequest(this._client._ctx, url, {
+      method: "POST",
+      headers,
+      body,
+      accept: "none",
+      ...opts.signal ? { signal: opts.signal } : {}
+    });
+  }
+  /**
+   * Set (replace) the reference for a single-valued navigation property.
+   *
+   * `PATCH /<EntitySet>(<key>)/<navProperty>/$ref`
+   *
+   * @example
+   * ```ts
+   * await db.from('order').byKey(100).setRef('customer', 7)
+   * ```
+   */
+  async setRef(navProperty, relatedKey, opts = {}) {
+    const url = `${this.toURL()}/${encodePathSegment(navProperty)}/$ref`;
+    const headers = { "Content-Type": "application/json" };
+    if (opts.ifMatch) headers["If-Match"] = opts.ifMatch;
+    const body = JSON.stringify({ "@odata.id": this._refId(navProperty, relatedKey) });
+    await executeRequest(this._client._ctx, url, {
+      method: "PATCH",
+      headers,
+      body,
+      accept: "none",
+      ...opts.signal ? { signal: opts.signal } : {}
+    });
+  }
+  /**
+   * Remove a reference from a navigation property.
+   *
+   * `DELETE /<EntitySet>(<key>)/<navProperty>/$ref`
+   *
+   * For collection-valued navigation properties, pass the `relatedKey` to
+   * remove a specific reference. For single-valued, omit `relatedKey` to
+   * clear the reference.
+   *
+   * @example
+   * ```ts
+   * await db.from('contact').byKey(7).removeRef('addresses', 42)
+   * await db.from('order').byKey(100).removeRef('customer')
+   * ```
+   */
+  async removeRef(navProperty, relatedKey, opts = {}) {
+    let url = `${this.toURL()}/${encodePathSegment(navProperty)}/$ref`;
+    const headers = {};
+    if (opts.ifMatch) headers["If-Match"] = opts.ifMatch;
+    if (relatedKey !== void 0) {
+      url += `('${escapeStringLiteral(this._refId(navProperty, relatedKey))}')`;
+    }
+    await executeRequest(this._client._ctx, url, {
+      method: "DELETE",
+      headers,
+      accept: "none",
+      ...opts.signal ? { signal: opts.signal } : {}
+    });
+  }
+  /** @internal — build a relative @odata.id for a related entity. */
+  _refId(navProperty, relatedKey) {
+    const navSet = navProperty;
+    if (typeof relatedKey === "number") return `${navSet}(${relatedKey})`;
+    return `${navSet}('${escapeStringLiteral(relatedKey)}')`;
   }
 };
 
@@ -1270,6 +1827,71 @@ var Query = class _Query {
     this._state.search = term;
     return this;
   }
+  // -------------------------------------------------------------------------
+  // $apply (aggregation) — requires FMS 22.0.1+ (FileMaker 2025)
+  // -------------------------------------------------------------------------
+  /**
+   * Set a raw `$apply` expression. Use this for advanced transformations
+   * that the `aggregate()` / `groupBy()` helpers don't cover.
+   *
+   * Requires FileMaker Server 2025+ (v22). Use `db.hasFeature('applyAggregation')`
+   * to check before calling.
+   *
+   * @example
+   * ```ts
+   * const result = await db.from('orders').apply('aggregate(total with sum as totalSum)')
+   *   .get()
+   * ```
+   */
+  apply(expr) {
+    this._state.apply = expr;
+    return this;
+  }
+  /**
+   * Aggregate the entity set. Produces a `$apply=aggregate(...)` expression.
+   *
+   * Requires FileMaker Server 2025+ (v22).
+   *
+   * @example
+   * ```ts
+   * const result = await db.from('orders')
+   *   .aggregate([{ field: 'total', function: 'sum', alias: 'totalSum' }])
+   *   .get()
+   * // $apply=aggregate(total with sum as totalSum)
+   * ```
+   */
+  aggregate(expressions) {
+    const parts = expressions.map((e) => `${e.field} with ${e.function} as ${e.alias}`);
+    this._state.apply = `aggregate(${parts.join(",")})`;
+    return this;
+  }
+  /**
+   * Group the entity set by one or more fields, optionally with aggregation.
+   * Produces a `$apply=groupby((fields), aggregate(...))` expression.
+   *
+   * Requires FileMaker Server 2025+ (v22).
+   *
+   * @example
+   * ```ts
+   * const result = await db.from('orders')
+   *   .groupBy(
+   *     ['customerId'],
+   *     [{ field: 'total', function: 'sum', alias: 'totalSum' }],
+   *   )
+   *   .get()
+   * // $apply=groupby((customerId),aggregate(total with sum as totalSum))
+   * ```
+   */
+  groupBy(fields, aggregateExpressions) {
+    const fieldList = fields.join(",");
+    if (aggregateExpressions && aggregateExpressions.length > 0) {
+      const aggParts = aggregateExpressions.map((e) => `${e.field} with ${e.function} as ${e.alias}`);
+      this._state.apply = `groupby((${fieldList}),aggregate(${aggParts.join(",")}))`;
+    } else {
+      this._state.apply = `groupby((${fieldList}))`;
+    }
+    return this;
+  }
   /** Build the absolute request URL for this query. */
   toURL() {
     const qs = serializeOptions(this._state, { topLevel: true });
@@ -1282,7 +1904,7 @@ var Query = class _Query {
    */
   byKey(key) {
     if (!this._client) {
-      throw new Error("Query#byKey: no client attached (use FMOData#from)");
+      throw new Error("Query#byKey: no client attached (use FMSOData#from)");
     }
     return new EntityRef(this._client, this._entitySet, key);
   }
@@ -1292,7 +1914,7 @@ var Query = class _Query {
    */
   async create(body, opts = {}) {
     if (!this._client) {
-      throw new Error("Query#create: no client attached (use FMOData#from)");
+      throw new Error("Query#create: no client attached (use FMSOData#from)");
     }
     const url = `${this._baseUrl}/${encodePathSegment(this._entitySet)}`;
     const json = await executeJson(this._client._ctx, url, {
@@ -1320,7 +1942,7 @@ var Query = class _Query {
    */
   async createWithContainers(regularFields, containers, opts = {}) {
     if (!this._client) {
-      throw new Error("Query#createWithContainers: no client attached (use FMOData#from)");
+      throw new Error("Query#createWithContainers: no client attached (use FMSOData#from)");
     }
     const url = `${this._baseUrl}/${encodePathSegment(this._entitySet)}`;
     const body = buildContainerJsonBody(
@@ -1341,7 +1963,7 @@ var Query = class _Query {
    */
   async get(opts = {}) {
     if (!this._client) {
-      throw new Error("Query#get: no client attached (use FMOData#from)");
+      throw new Error("Query#get: no client attached (use FMSOData#from)");
     }
     const json = await executeJson(this._client._ctx, this.toURL(), {
       method: "GET",
@@ -1362,7 +1984,7 @@ var Query = class _Query {
    */
   async script(name, opts = {}) {
     if (!this._client) {
-      throw new Error("Query#script: no client attached (use FMOData#from)");
+      throw new Error("Query#script: no client attached (use FMSOData#from)");
     }
     return runScriptAtEntitySet(this._client, this._entitySet, name, opts);
   }
@@ -1393,17 +2015,307 @@ function serializeOptions(s, opts) {
   if (s.skip !== void 0) pairs.push(["$skip", String(s.skip)]);
   if (s.count) pairs.push(["$count", "true"]);
   if (s.search) pairs.push(["$search", s.search]);
+  if (s.apply) pairs.push(["$apply", s.apply]);
   if (opts.topLevel) return buildQueryString(pairs);
   return pairs.map(([k, v]) => `${k}=${v}`).join(";");
 }
 
+// src/schema.ts
+function validateFieldDefinitions(fields) {
+  for (const f of fields) {
+    if (!f.name) throw new TypeError("SchemaEditor: field `name` is required");
+    if (!f.type) throw new TypeError("SchemaEditor: field `type` is required");
+    const { baseType } = parseFieldType(f.type);
+    const upper = baseType.toUpperCase();
+    if (!FIELD_TYPES.includes(upper)) {
+      throw new TypeError(
+        `SchemaEditor: unsupported field type "${f.type}" (base: "${baseType}"). Supported: ${FIELD_TYPES.join(", ")}`
+      );
+    }
+  }
+}
+var SchemaEditor = class {
+  constructor(client) {
+    this._client = client;
+  }
+  /**
+   * Create a new table with the given field definitions.
+   *
+   * ```ts
+   * await db.schema().createTable({
+   *   tableName: 'Company',
+   *   fields: [
+   *     { name: 'Company ID', type: 'int', primary: true },
+   *     { name: 'Company Name', type: 'varchar(100)', nullable: false },
+   *   ],
+   * })
+   * ```
+   */
+  async createTable(params, opts = {}) {
+    if (!params.tableName) throw new TypeError("SchemaEditor: `tableName` is required");
+    if (!params.fields?.length) throw new TypeError("SchemaEditor: `fields` must be a non-empty array");
+    validateFieldDefinitions(params.fields);
+    const url = `${this._client.baseUrl}/FileMaker_Tables`;
+    return executeJson(this._client._ctx, url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params),
+      accept: "json",
+      ...opts.signal ? { signal: opts.signal } : {}
+    });
+  }
+  /**
+   * Add fields to an existing table.
+   *
+   * ```ts
+   * await db.schema().addFields({
+   *   tableName: 'Company',
+   *   fields: [{ name: 'Phone', type: 'varchar(30)' }],
+   * })
+   * ```
+   */
+  async addFields(params, opts = {}) {
+    if (!params.tableName) throw new TypeError("SchemaEditor: `tableName` is required");
+    if (!params.fields?.length) throw new TypeError("SchemaEditor: `fields` must be a non-empty array");
+    validateFieldDefinitions(params.fields);
+    const url = `${this._client.baseUrl}/FileMaker_Tables/${encodePathSegment(params.tableName)}`;
+    return executeJson(this._client._ctx, url, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fields: params.fields }),
+      accept: "json",
+      ...opts.signal ? { signal: opts.signal } : {}
+    });
+  }
+  /**
+   * Delete a table and ALL its records. Irreversible.
+   *
+   * Requires `opts.confirm === true` as a safety guard.
+   *
+   * ```ts
+   * await db.schema().deleteTable('OldTable', { confirm: true })
+   * ```
+   */
+  async deleteTable(tableName, opts) {
+    if (!tableName) throw new TypeError("SchemaEditor: `tableName` is required");
+    if (opts.confirm !== true) {
+      throw new TypeError(
+        `SchemaEditor: deleteTable("${tableName}") requires { confirm: true } \u2014 this operation permanently destroys the table and all its records.`
+      );
+    }
+    const url = `${this._client.baseUrl}/FileMaker_Tables/${encodePathSegment(tableName)}`;
+    await executeJson(this._client._ctx, url, {
+      method: "DELETE",
+      accept: "json",
+      ...opts.signal ? { signal: opts.signal } : {}
+    });
+  }
+  /**
+   * Delete a field from a table. Irreversible.
+   *
+   * Requires `opts.confirm === true` as a safety guard.
+   *
+   * ```ts
+   * await db.schema().deleteField('Company', 'OldField', { confirm: true })
+   * ```
+   */
+  async deleteField(tableName, fieldName, opts) {
+    if (!tableName) throw new TypeError("SchemaEditor: `tableName` is required");
+    if (!fieldName) throw new TypeError("SchemaEditor: `fieldName` is required");
+    if (opts.confirm !== true) {
+      throw new TypeError(
+        `SchemaEditor: deleteField("${tableName}", "${fieldName}") requires { confirm: true } \u2014 this operation permanently destroys the field and all its data.`
+      );
+    }
+    const url = `${this._client.baseUrl}/FileMaker_Tables/${encodePathSegment(tableName)}/${encodePathSegment(fieldName)}`;
+    await executeJson(this._client._ctx, url, {
+      method: "DELETE",
+      accept: "json",
+      ...opts.signal ? { signal: opts.signal } : {}
+    });
+  }
+  /**
+   * Create an index on a field.
+   *
+   * ```ts
+   * await db.schema().createIndex('Company', 'Company Name')
+   * ```
+   */
+  async createIndex(tableName, fieldName, opts = {}) {
+    if (!tableName) throw new TypeError("SchemaEditor: `tableName` is required");
+    if (!fieldName) throw new TypeError("SchemaEditor: `fieldName` is required");
+    const url = `${this._client.baseUrl}/FileMaker_Indexes/${encodePathSegment(tableName)}`;
+    return executeJson(this._client._ctx, url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ indexName: fieldName }),
+      accept: "json",
+      ...opts.signal ? { signal: opts.signal } : {}
+    });
+  }
+  /**
+   * Delete an index from a field.
+   *
+   * ```ts
+   * await db.schema().deleteIndex('Company', 'Company Name')
+   * ```
+   */
+  async deleteIndex(tableName, fieldName, opts = {}) {
+    if (!tableName) throw new TypeError("SchemaEditor: `tableName` is required");
+    if (!fieldName) throw new TypeError("SchemaEditor: `fieldName` is required");
+    const url = `${this._client.baseUrl}/FileMaker_Indexes/${encodePathSegment(tableName)}/${encodePathSegment(fieldName)}`;
+    await executeJson(this._client._ctx, url, {
+      method: "DELETE",
+      accept: "json",
+      ...opts.signal ? { signal: opts.signal } : {}
+    });
+  }
+};
+
+// src/webhooks.ts
+function normalizeCreateParams(params) {
+  const out = {
+    webhook: params.webhook,
+    tableName: params.tableName
+  };
+  if (params.endpointHeaders) out.endpointHeaders = params.endpointHeaders;
+  if (params.headers && !params.endpointHeaders) out.endpointHeaders = params.headers;
+  if (params.queryHeaders) out.queryHeaders = params.queryHeaders;
+  if (params.notifySchemaChanges !== void 0) out.notifySchemaChanges = params.notifySchemaChanges;
+  if (params.select) out.select = params.select;
+  if (params.filter) out.filter = params.filter;
+  if (params.maxFailedAttempts !== void 0) out.maxFailedAttempts = params.maxFailedAttempts;
+  return out;
+}
+function extractWebhookId(data) {
+  if (!data || typeof data !== "object") return void 0;
+  const obj = data;
+  const fromResult = obj.webhookResult;
+  const id = fromResult?.webhookID ?? obj.webhookID ?? obj.id;
+  return id !== void 0 ? String(id) : void 0;
+}
+var WebhookManager = class {
+  constructor(client) {
+    this._client = client;
+  }
+  /** Build the URL for a webhook operation. */
+  _url(operation, id) {
+    const base = `${this._client.baseUrl}/Webhook.${operation}`;
+    return id !== void 0 ? `${base}(${encodePathSegment(String(id))})` : base;
+  }
+  /**
+   * Create a webhook.
+   *
+   * ```ts
+   * const { id } = await db.webhooks().create({
+   *   webhook: 'https://my.example.com:8080/webhook',
+   *   tableName: 'contact',
+   *   select: 'id,first_name',
+   *   filter: "status eq 'active'",
+   *   notifySchemaChanges: true,
+   * })
+   * ```
+   *
+   * @returns An object with the server-generated `id` of the new webhook.
+   */
+  async create(params, opts = {}) {
+    if (!params.webhook) throw new TypeError("WebhookManager: `webhook` URL is required");
+    if (!params.tableName) throw new TypeError("WebhookManager: `tableName` is required");
+    const body = JSON.stringify(normalizeCreateParams(params));
+    const data = await executeJson(this._client._ctx, this._url("Add"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+      accept: "json",
+      ...opts.signal ? { signal: opts.signal } : {}
+    });
+    const id = extractWebhookId(data);
+    if (id === void 0) {
+      throw new Error("WebhookManager: Webhook.Add did not return a webhook id");
+    }
+    return { id };
+  }
+  /**
+   * Delete a webhook by its ID.
+   *
+   * ```ts
+   * await db.webhooks().remove('1')
+   * ```
+   */
+  async remove(id, opts = {}) {
+    if (id === "" || id === void 0) throw new TypeError("WebhookManager: webhook `id` is required");
+    return executeJson(this._client._ctx, this._url("Delete", id), {
+      method: "POST",
+      accept: "json",
+      ...opts.signal ? { signal: opts.signal } : {}
+    });
+  }
+  /** Alias for {@link remove} (matches the FMS endpoint name `Webhook.Delete`). */
+  async delete(id, opts = {}) {
+    return this.remove(id, opts);
+  }
+  /**
+   * Get a specific webhook's data by ID.
+   *
+   * ```ts
+   * const data = await db.webhooks().get('1')
+   * ```
+   */
+  async get(id, opts = {}) {
+    if (id === "" || id === void 0) throw new TypeError("WebhookManager: webhook `id` is required");
+    return executeJson(this._client._ctx, this._url("Get", id), {
+      method: "GET",
+      accept: "json",
+      ...opts.signal ? { signal: opts.signal } : {}
+    });
+  }
+  /**
+   * List all webhooks.
+   *
+   * ```ts
+   * const result = await db.webhooks().getAll()
+   * ```
+   */
+  async getAll(opts = {}) {
+    return executeJson(this._client._ctx, this._url("GetAll"), {
+      method: "GET",
+      accept: "json",
+      ...opts.signal ? { signal: opts.signal } : {}
+    });
+  }
+  /**
+   * Manually invoke (trigger) a webhook by ID. Useful for testing.
+   *
+   * Optionally pass `rowIDs` to target specific records; if omitted, FMS
+   * triggers the webhook for all pending records.
+   *
+   * ```ts
+   * await db.webhooks().invoke('1')
+   * await db.webhooks().invoke('1', { rowIDs: [10, 20] })
+   * ```
+   */
+  async invoke(id, opts = {}) {
+    if (id === "" || id === void 0) throw new TypeError("WebhookManager: webhook `id` is required");
+    const { rowIDs, signal, ...rest } = opts;
+    const body = JSON.stringify({ rowIDs: rowIDs ? [...rowIDs] : [] });
+    return executeJson(this._client._ctx, this._url("Invoke", id), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+      accept: "json",
+      ...signal ? { signal } : {},
+      ...rest
+    });
+  }
+};
+
 // src/client.ts
-var FMOData = class {
+var FMSOData = class {
   constructor(options) {
-    if (!options.host) throw new TypeError("FMOData: `host` is required");
-    if (!options.database) throw new TypeError("FMOData: `database` is required");
+    if (!options.host) throw new TypeError("FMSOData: `host` is required");
+    if (!options.database) throw new TypeError("FMSOData: `database` is required");
     if (options.token === void 0 || options.token === null) {
-      throw new TypeError("FMOData: `token` is required");
+      throw new TypeError("FMSOData: `token` is required");
     }
     this.host = options.host.replace(/\/+$/, "");
     this.database = options.database;
@@ -1420,7 +2332,7 @@ var FMOData = class {
    * Start a query against the given entity set (FileMaker layout name).
    */
   from(entitySet) {
-    if (!entitySet) throw new TypeError("FMOData#from: entitySet is required");
+    if (!entitySet) throw new TypeError("FMSOData#from: entitySet is required");
     return new Query(this.baseUrl, entitySet, this);
   }
   /**
@@ -1456,6 +2368,21 @@ var FMOData = class {
     return runScriptAtDatabase(this, name, opts);
   }
   /**
+   * Invoke a FileMaker script by its immutable FMSID.
+   *
+   * Requires FileMaker Server 2026+ (v26). Use `hasFeature('scriptsByFMSID')`
+   * to check before calling. FMSID-based invocation is more stable than
+   * name-based: it survives script renames and works across database
+   * migrations.
+   *
+   * ```ts
+   * const result = await db.scriptById(42, { parameter: 'hello' })
+   * ```
+   */
+  async scriptById(fmsid, opts = {}) {
+    return runScriptByIdAtDatabase(this, fmsid, opts);
+  }
+  /**
    * Fetch the OData CSDL `$metadata` XML and parse it into a typed structure.
    * Results are cached; pass `refresh: true` to force a refetch.
    *
@@ -1478,6 +2405,165 @@ var FMOData = class {
       this._metadataFetcher = new MetadataFetcher(this._ctx, this.baseUrl);
     }
     return this._metadataFetcher.fetchXml(opts);
+  }
+  /**
+   * Detect the FileMaker Server major version by fetching `$metadata` and
+   * parsing the version annotation using a multi-strategy approach (see
+   * `@fms-odata/spec-ts` `parseServerVersion`). The result is cached for the
+   * lifetime of this `FMSOData` instance.
+   *
+   * Returns the major version string (`'20'`, `'21'`, `'22'`, `'26'`) or
+   * `'future'` if the version is newer than the spec knows about. Returns
+   * `null` if the version cannot be determined (e.g. the metadata lacks the
+   * annotation).
+   *
+   * ```ts
+   * const v = await db.version()
+   * if (v === '26') console.log('Server is FileMaker 2026')
+   * ```
+   */
+  async version() {
+    if (this._detectedVersion !== void 0) return this._detectedVersion;
+    try {
+      const sv = await this.serverVersion();
+      if (!sv) {
+        this._detectedVersion = null;
+        return null;
+      }
+      const major = String(sv.major);
+      this._detectedVersion = major in FM_VERSION_MATRIX ? major : "future";
+      return this._detectedVersion;
+    } catch {
+      this._detectedVersion = null;
+      return null;
+    }
+  }
+  /**
+   * Get the full parsed FileMaker Server version (major, minor, patch, raw)
+   * by fetching `$metadata` and parsing the version annotation. The result is
+   * cached for the lifetime of this `FMSOData` instance.
+   *
+   * Returns `null` if the version cannot be determined.
+   *
+   * ```ts
+   * const sv = await db.serverVersion()
+   * if (sv) console.log(`Server is ${sv.raw} (major ${sv.major})`)
+   * ```
+   */
+  async serverVersion() {
+    if (this._detectedServerVersion !== void 0) return this._detectedServerVersion;
+    try {
+      const meta = await this.metadata();
+      this._detectedServerVersion = meta.serverVersion ?? null;
+      return this._detectedServerVersion;
+    } catch {
+      this._detectedServerVersion = null;
+      return null;
+    }
+  }
+  /**
+   * Get the full version info (feature flags + query option flags) for the
+   * detected server version. Fetches metadata if not already cached.
+   *
+   * Returns `null` if the version cannot be determined.
+   *
+   * ```ts
+   * const info = await db.versionInfo()
+   * if (info?.features.applyAggregation) {
+   *   // Server supports $apply
+   * }
+   * ```
+   */
+  async versionInfo() {
+    const v = await this.version();
+    if (!v) return null;
+    return FM_VERSION_MATRIX[v];
+  }
+  /**
+   * Check if the server supports a specific feature. Fetches metadata (to
+   * detect the version) on first call; subsequent calls use the cached result.
+   *
+   * Returns `false` if the version cannot be determined.
+   *
+   * ```ts
+   * if (await db.hasFeature('applyAggregation')) {
+   *   const result = await db.from('orders').apply(...)
+   * }
+   * ```
+   */
+  async hasFeature(feature) {
+    const v = await this.version();
+    if (!v) return false;
+    return hasFeature(v, feature);
+  }
+  /**
+   * Get a `SchemaEditor` handle for DDL operations (create/delete tables,
+   * add/delete fields, create/delete indexes). Requires a FileMaker account
+   * with full access privileges.
+   *
+   * ```ts
+   * await db.schema().createTable({ tableName: 'Company', fields: [...] })
+   * ```
+   */
+  schema() {
+    if (!this._schemaEditor) this._schemaEditor = new SchemaEditor(this);
+    return this._schemaEditor;
+  }
+  /** Convenience: create a table. See {@link SchemaEditor#createTable}. */
+  async createTable(params, opts = {}) {
+    return this.schema().createTable(params, opts);
+  }
+  /** Convenience: add fields to a table. See {@link SchemaEditor#addFields}. */
+  async addFields(params, opts = {}) {
+    return this.schema().addFields(params, opts);
+  }
+  /** Convenience: delete a table (requires `confirm: true`). See {@link SchemaEditor#deleteTable}. */
+  async deleteTable(tableName, opts) {
+    return this.schema().deleteTable(tableName, opts);
+  }
+  /** Convenience: delete a field (requires `confirm: true`). See {@link SchemaEditor#deleteField}. */
+  async deleteField(tableName, fieldName, opts) {
+    return this.schema().deleteField(tableName, fieldName, opts);
+  }
+  /** Convenience: create an index. See {@link SchemaEditor#createIndex}. */
+  async createIndex(tableName, fieldName, opts = {}) {
+    return this.schema().createIndex(tableName, fieldName, opts);
+  }
+  /** Convenience: delete an index. See {@link SchemaEditor#deleteIndex}. */
+  async deleteIndex(tableName, fieldName, opts = {}) {
+    return this.schema().deleteIndex(tableName, fieldName, opts);
+  }
+  /**
+   * Get a `WebhookManager` handle for webhook CRUD operations (create, remove,
+   * get, getAll, invoke). Requires FileMaker Server 2025+ (v22).
+   *
+   * ```ts
+   * await db.webhooks().create({ webhook: 'https://...', tableName: 'contact' })
+   * ```
+   */
+  webhooks() {
+    if (!this._webhookManager) this._webhookManager = new WebhookManager(this);
+    return this._webhookManager;
+  }
+  /** Convenience: create a webhook. See {@link WebhookManager#create}. */
+  async createWebhook(params, opts = {}) {
+    return this.webhooks().create(params, opts);
+  }
+  /** Convenience: delete a webhook by ID. See {@link WebhookManager#remove}. */
+  async removeWebhook(id, opts = {}) {
+    return this.webhooks().remove(id, opts);
+  }
+  /** Convenience: get a webhook by ID. See {@link WebhookManager#get}. */
+  async getWebhook(id, opts = {}) {
+    return this.webhooks().get(id, opts);
+  }
+  /** Convenience: list all webhooks. See {@link WebhookManager#getAll}. */
+  async getAllWebhooks(opts = {}) {
+    return this.webhooks().getAll(opts);
+  }
+  /** Convenience: manually invoke a webhook by ID. See {@link WebhookManager#invoke}. */
+  async invokeWebhook(id, opts = {}) {
+    return this.webhooks().invoke(id, opts);
   }
   /**
    * Create a new `$batch` builder for composing multiple OData operations
@@ -1512,17 +2598,36 @@ export {
   Changeset,
   ContainerRef,
   EntityRef,
-  FMOData,
-  FMODataError,
+  FIELD_DEFAULTS,
+  FIELD_TYPES,
+  FMSOData as FMOData,
+  FMSODataError as FMODataError,
+  FMSOData,
+  FMSODataError,
   FMScriptError,
   FM_CONTAINER_SUPPORTED_MIME_TYPES,
+  FM_VERSION_MATRIX,
+  FM_VERSION_NAMES,
   Filter,
   MetadataFetcher,
+  ODATA_PROTOCOL_VERSION,
   Query,
+  SchemaEditor,
   ScriptInvoker,
+  WebhookManager,
   basicAuth,
+  bearerAuth,
   buildContainerJsonBody,
   filterFactory,
+  hasFeature,
+  hasQueryOption,
+  isFMSODataError as isFMODataError,
+  isFMSODataError,
+  isFMScriptError,
+  minVersionForFeature,
+  parseFieldType,
+  parseServerVersion,
+  parseVersionString,
   sniffContainerMime,
   toBase64
 };

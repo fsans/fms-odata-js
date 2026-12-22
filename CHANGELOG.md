@@ -5,7 +5,141 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.1] — 2026-10-27
+
+### Fixed — Script invocation envelope (#9)
+
+`db.script()` / `scriptById()` now match the FileMaker Server OData script
+contract, verified live against FileMaker Server 2026.
+
+- **Request field:** the optional `parameter` is sent as
+  `{ "scriptParameterValue": ... }` (the only field name FMS accepts; the
+  previously documented `scriptParameter` is rejected with code `-1053`).
+  The `parameter` option now accepts `string | number | object`.
+- **Nested response envelope (FMS v26+):** FMS 2026 replies with
+  `{ "scriptResult": { "code": 0, "resultParameter": "...", "message": "..." } }`.
+  The parser now reads this shape: a non-zero `code` throws `FMScriptError`
+  with `scriptError = code`, `scriptResult = resultParameter`, and the FMS
+  `message` included in the error text. Previously the nested object was
+  stringified to `"[object Object]"` and failures were reported as success.
+- **Legacy envelope kept:** the flat `{ "scriptResult": "...", "scriptError": "0" }`
+  shape from older FMS versions is still accepted.
+- **Docs:** wiki script pages updated to the `scriptParameterValue` field name
+  and the nested envelope; outdated `scriptParameter` references removed.
+
+
+### Fixed — DDL and webhook API alignment with real FileMaker Server
+
+Verified against a live FileMaker Server 26.0.1 instance and the official
+Claris OData guide. The previous implementations used URL formats that FMS
+rejects; both modules now match the actual server behavior.
+
+- **DDL URL format (`schema.ts`):** `addFields`, `deleteTable`, and
+  `deleteField` now use the slash-separated URL format
+  (`FileMaker_Tables/{table}`) that FMS accepts, instead of the OData
+  key-parentheses format (`FileMaker_Tables('{table}')`) which FMS rejects
+  with error `-1010` ("entity name must be specified"). The spec docs
+  documented the parentheses format, but the live server only accepts the
+  slash format for these operations.
+- **Webhook endpoints (`webhooks.ts`):** rewritten to match the official
+  Claris OData webhook API:
+  - `getAll()` now uses `GET /Webhook.GetAll` (was `POST`).
+  - `get(id)` now uses `GET /Webhook.Get({id})` with the id in the URL path
+    (was `POST /Webhook.Get` with `{ id }` body).
+  - `remove(id)` now uses `POST /Webhook.Delete({id})` with the id in the
+    URL path (was `POST /Webhook.Remove` with `{ id }` body). A `delete()`
+    alias is provided to match the FMS endpoint name.
+  - `invoke(id)` now uses `POST /Webhook.Invoke({id})` with the id in the
+    URL path and a required JSON body `{ rowIDs: [...] }` (was `POST
+    /Webhook.Invoke` with `{ id }` body). FMS rejects empty bodies.
+  - `create()` now returns `{ id: string }` extracted from the FMS response
+    `{ webhookResult: { webhookID: N } }` (previously returned the raw
+    response and callers had to guess the id field name).
+  - All id parameters now accept `string | number` (FMS issues integer IDs).
+- **Integration tests:** added `tests/integration/ddl-webhooks.test.ts`
+  covering DDL (create/addFields/index/deleteField/deleteTable) and webhook
+  management (create/get/getAll/invoke/remove) against a live FMS. Throwaway
+  tables and webhooks are created and cleaned up; production tables are
+  never touched.
+
+### Changed — Spec alignment with `@fms-odata/spec-ts` 2.0
+
+Bumped the shared spec dependency from `^1.1.0` to `^2.0.1` and aligned the
+client with the v2.0.0 spec overhaul (drop FileMaker 19.x, corrected version
+history, OAuth/Bearer auth).
+
+- **Dependency:** `@fms-odata/spec-ts` `^1.1.0` → `^2.0.1`.
+- **Auth:** replaced the deprecated `fmidAuth()` helper (which produced the
+  now-removed `FMID …` scheme) with `bearerAuth()` producing `Bearer …`
+  headers, matching the spec's `FMOAuthAuthConfig` / `bearerAuth()`. The
+  `FMID` scheme is no longer recognized by `resolveAuthHeader`.
+- **Version baseline:** FileMaker 19.x is no longer in the spec. The minimum
+  recognized major version is now `'20'` (Claris FileMaker 2023). Version
+  detection of a `19.x` server now resolves to `'future'` instead of `'19'`.
+- **Version names:** corrected year mapping — `'21'` → FileMaker 2024,
+  `'22'` → FileMaker 2025 (previously 2023 / 2024 respectively).
+- **Webhooks:** the spec now attributes webhooks to v22 (FileMaker 2025)
+  rather than v21. Updated doc comments accordingly; runtime feature gating
+  is driven by the spec matrix so behavior follows automatically.
+- **`$apply` aggregation:** doc comments updated to FileMaker 2025+ (v22).
+- **Tests:** updated version-detection tests to the new baseline (`'20'`)
+  and corrected year-name labels. Fixed pre-existing `possibly 'undefined'`
+  type errors in batch/metadata/integration tests so `tsc --noEmit` is clean.
+
+### Added — Schema editing (DDL)
+
+- **`SchemaEditor` class** (`src/schema.ts`) with `createTable`, `addFields`, `deleteTable`, `deleteField`, `createIndex`, `deleteIndex` methods, aligned with `@fms-odata/spec-ts` schema types (`FMFieldDefinition`, `CreateTableParams`, `AddFieldsParams`, `FIELD_TYPES`, `parseFieldType`).
+- **Convenience methods on `FMSOData`**: `db.schema()`, `db.createTable()`, `db.addFields()`, `db.deleteTable()`, `db.deleteField()`, `db.createIndex()`, `db.deleteIndex()`.
+- **Field type validation**: field definitions are validated against the spec's `FIELD_TYPES` array before sending.
+- **Destructive op guard**: `deleteTable` and `deleteField` require an explicit `{ confirm: true }` option to prevent accidental data loss.
+- **Spec type re-exports**: `FIELD_TYPES`, `FIELD_DEFAULTS`, `parseFieldType`, `FMFieldType`, `FMFieldDefault`, `FMFieldDefinition`, `CreateTableParams`, `AddFieldsParams` re-exported from the public API.
+
+### Added — Webhook management
+
+- **`WebhookManager` class** (`src/webhooks.ts`) with `create`, `remove`, `get`, `getAll`, `invoke` methods, aligned with `@fms-odata/spec-ts` webhook types (`WebhookCreateParams`, `WebhookData`, `WebhookOperation`).
+- **Convenience methods on `FMSOData`**: `db.webhooks()`, `db.createWebhook()`, `db.removeWebhook()`, `db.getWebhook()`, `db.getAllWebhooks()`, `db.invokeWebhook()`.
+- **Legacy `headers` alias**: the `headers` field in `WebhookCreateParams` is automatically mapped to `endpointHeaders` for backward compatibility.
+- **Spec type re-exports**: `WebhookCreateParams`, `WebhookData`, `WebhookOperation` re-exported from the public API.
+- Requires FileMaker Server 2025+ (v22). Use `db.hasFeature('webhooks')` to check.
+
+## [0.3.0] - 2026-06-23
+
+### Changed — Repository and package rename (`fm-odata-js` → `fms-odata-js`)
+
+The GitHub repository and npm package have been renamed from `fm-odata-js` to `fms-odata-js` to align with the `fms-odata-spec` reference specification and the `@fms-odata/spec-ts` shared types package.
+
+- **Package name:** `fm-odata-js` → `fms-odata-js` on npm. The old package is deprecated and points users to the new name.
+- **Dist bundle filenames:** `fm-odata.esm.js` → `fms-odata.esm.js`, `fm-odata.esm.min.js` → `fms-odata.esm.min.js`, `fm-odata.iife.min.js` → `fms-odata.iife.min.js`.
+- **IIFE global:** `FMODataLib` → `FMSODataLib` (window global for Web Viewer / browser bundles).
+- **Spec dependency:** `@fm-odata/spec-ts` → `@fms-odata/spec-ts` (the spec package was renamed on npm).
+- **Public API class/type identifiers renamed:**
+  - `FMOData` → `FMSOData` (entrypoint class)
+  - `FMODataError` → `FMSODataError` (error class)
+  - `FMODataOptions` → `FMSODataOptions` (constructor options type)
+  - `isFMODataError` → `isFMSODataError` (type guard)
+- **Deprecated aliases.** The old names (`FMOData`, `FMODataError`, `FMODataOptions`, `isFMODataError`) are re-exported as deprecated aliases for backward compatibility. Existing code using named imports keeps working. These aliases will be removed in a future major version.
+
+### Migration
+
+- **npm:** `npm install fms-odata-js` (or update `package.json` dependencies). The old `fm-odata-js` package is deprecated.
+- **Imports:** `import { FMSOData } from 'fms-odata-js'` (new) or `import { FMOData } from 'fms-odata-js'` (deprecated alias, still works).
+- **CDN URLs:** Update `https://cdn.jsdelivr.net/gh/fsans/fm-odata-js@…` to `https://cdn.jsdelivr.net/gh/fsans/fms-odata-js@…` and dist filenames from `fm-odata.esm.min.js` to `fms-odata.esm.min.js`.
+- **IIFE global:** Update `window.FMODataLib` references to `window.FMSODataLib`.
+
+## [0.2.0] - 2026-06-22
+
+### Added — Spec alignment with @fm-odata/spec-ts
+
+This release aligns fm-odata-js with the [fms-odata-spec](https://github.com/fsans/fms-odata-spec) reference specification. The library now depends on `@fm-odata/spec-ts` (as a devDependency — bundled at build time, zero runtime deps) for shared type definitions and the version feature matrix.
+
+- **Version detection & feature gating.** `FMOData#version()` lazily fetches `$metadata`, extracts the `Org.OData.Core.V1.ProductVersion` annotation, and caches the detected FileMaker Server major version (`'19'`, `'21'`, `'22'`, `'26'`, or `'future'`). `FMOData#versionInfo()` returns the full version descriptor with feature flags. `FMOData#hasFeature(feature)` checks if the server supports a specific feature (e.g., `applyAggregation`, `scriptsByFMSID`, `webhooks`). 12 unit tests.
+- **`$apply` aggregation support.** `Query#apply(expr)` sets a raw `$apply` expression. `Query#aggregate(expressions)` builds `aggregate(field with function as alias)`. `Query#groupBy(fields, aggregateExpressions?)` builds `groupby((fields),aggregate(...))`. Requires FMS 2024+ (v22). 7 unit tests.
+- **FMSID-based script invocation.** `FMOData#scriptById(fmsid, opts)` invokes a script by its immutable FMSID via `Script.FMSID:<id>` URL. `ScriptInvoker#runById(fmsid, opts)` and `ScriptInvoker#urlById(fmsid)` provide the low-level API. Requires FMS 2026+ (v26). 7 unit tests.
+- **Record references (`$ref`).** `EntityRef#getRefs(navProperty)`, `addRef(navProperty, relatedKey)`, `setRef(navProperty, relatedKey)`, and `removeRef(navProperty, relatedKey?)` provide full OData `$ref` CRUD for navigation properties. 9 unit tests.
+- **FMID auth support.** `fmidAuth(token)` helper builds an `FMID <token>` Authorization header for FileMaker Cloud. The HTTP client now recognizes the `FMID` auth scheme prefix.
+- **Spec type re-exports.** Version types (`FMVersionMajor`, `FMVersionInfo`, `FMFeatureFlags`, `FMQueryOptionFlags`), auth types (`FMAuthScheme`, `FMAuthToken`, `FMAuthTokenProvider`), aggregate types (`AggregateFunction`), and error types (`ODataErrorBody`) are re-exported from `@fm-odata/spec-ts`.
+- **Error helpers.** `isFMODataError(err)` and `isFMScriptError(err)` type guards.
+- **Standardized env var names.** The test harness and probe script now accept standardized env var names (`FM_SERVER`, `FM_DATABASE`, `FM_USER`, `FM_PASSWORD`, `FM_VERIFY_SSL`, `FM_TIMEOUT`, `FM_LIVE`) alongside the legacy `FM_ODATA_*` names. Standardized names take precedence. `.env.sample` updated with both forms documented.
 
 ### Fixed
 
