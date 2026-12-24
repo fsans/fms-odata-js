@@ -164,7 +164,8 @@ async function executeJson(ctx, url, opts = {}) {
       });
     }
   }
-  return await res.json();
+  const body = await res.text();
+  return body ? JSON.parse(body) : void 0;
 }
 
 // src/url.ts
@@ -192,6 +193,9 @@ function formatLiteral(v) {
 }
 function encodePathSegment(s) {
   return encodeURIComponent(s);
+}
+function quoteName(name) {
+  return !name.startsWith('"') && /\s|[^\x00-\x7F]/.test(name) ? `"${name}"` : name;
 }
 function odataEncode(v) {
   return encodeURIComponent(v).replace(/%2C/gi, ",").replace(/%24/g, "$").replace(/%3D/g, "=").replace(/%3B/g, ";").replace(/%28/g, "(").replace(/%29/g, ")");
@@ -807,6 +811,116 @@ function minVersionForFeature(feature) {
       return v;
   }
   return null;
+}
+var FM_FEATURE_RELEASES = {
+  applyCount: {
+    kind: "capability",
+    minVersion: "26.1.1",
+    summary: "Supports aggregate($count as Alias) in the $apply query option.",
+    notes: "Live validation returned the alias value plus an <alias>@type key."
+  },
+  applyTransformationChaining: {
+    kind: "capability",
+    minVersion: "26.1.1",
+    summary: "Supports chained $apply transformation operations: aggregate(), groupby(), filter(), top(), and orderby().",
+    notes: "Official documentation states a maximum of three transformations; live validation observed successful four- and five-operation chains. Treat three as the portable documented limit."
+  },
+  nestedExpand: {
+    kind: "capability",
+    minVersion: "26.1.1",
+    summary: "Supports nested $expand operations one level further inside an expand clause."
+  },
+  expandCount: {
+    kind: "capability",
+    minVersion: "26.1.1",
+    summary: "Supports $count=true inside $expand and returns related counts as <navigation>@count properties.",
+    notes: "Shape confirmed by live validation."
+  },
+  fieldDisplayNames: {
+    kind: "capability",
+    minVersion: "26.1.1",
+    summary: "Supports custom field display names configured with the fm_odata FileMaker Pro field option for both input and output.",
+    notes: "Live validation shows display names are metadata Property names, response keys use display names, and original names may remain input aliases. No display-name annotation is emitted."
+  },
+  webhookDeleteAll: {
+    kind: "capability",
+    minVersion: "26.1.1",
+    summary: "Adds POST /{database}/Webhook.DeleteAll to delete all webhooks defined for a database; not valid inside $batch."
+  },
+  webhookClosedDatabaseAccess: {
+    kind: "capability",
+    minVersion: "26.1.1",
+    summary: "Webhook.GetAll and Webhook.DeleteAll can work when the database is closed or unavailable if credentials match the webhook creator account.",
+    notes: "Mismatch returns error -1064. Other webhook operations require an open database."
+  },
+  webhookInvokeResetsFailedAttempts: {
+    kind: "behavior-fix",
+    minVersion: "26.1.1",
+    summary: "A successful Webhook.Invoke(id) clears the webhook failedAttempts counter."
+  },
+  patchMaxPageSize: {
+    kind: "behavior-fix",
+    minVersion: "26.1.1",
+    summary: "PATCH requests process Prefer maxpagesize and return Preference-Applied for it.",
+    notes: "Live validation: both maxpagesize=1 and odata.maxpagesize=1 were accepted and normalized to Preference-Applied: odata.maxpagesize=1. The response was limited, but all matching records were still updated; do not use this as a write-safety limit."
+  },
+  groupbyCountAllGroups: {
+    kind: "behavior-fix",
+    minVersion: "26.1.1",
+    summary: "When grouped $apply results use count output, the count equals the number of groups returned rather than only the first group.",
+    notes: "Release notes describe this as $apply=groupby with @count=true."
+  },
+  crossJoinOrderBy: {
+    kind: "behavior-fix",
+    minVersion: "26.1.1",
+    summary: "$orderby in a $crossjoin request no longer causes the request to fail."
+  },
+  postOmitsSummaryFields: {
+    kind: "behavior-fix",
+    minVersion: "26.1.1",
+    summary: "POST responses no longer include summary field contents."
+  },
+  postDecimalPrecision: {
+    kind: "behavior-fix",
+    minVersion: "26.1.1",
+    summary: "POST requests no longer round decimal values to six significant digits."
+  },
+  crossJoinApply: {
+    kind: "behavior-fix",
+    minVersion: "26.1.1",
+    summary: "$apply in $crossjoin requests is no longer silently ignored.",
+    notes: "The $apply guide still documents restrictions for orderby() and top() before aggregation with $crossjoin."
+  },
+  concurrentSameTableQueryPerformance: {
+    kind: "performance-fix",
+    minVersion: "26.1.1",
+    summary: "Improved query performance when operating on the same table as a long-running concurrent OData call."
+  }
+};
+function compareVersionParts(a, b) {
+  return a.major - b.major || a.minor - b.minor || a.patch - b.patch;
+}
+function parseVersionParts(raw) {
+  const m = raw.trim().match(/^(\d+)\.(\d+)\.(\d+)$/);
+  if (!m)
+    return null;
+  return {
+    major: parseInt(m[1], 10),
+    minor: parseInt(m[2], 10),
+    patch: parseInt(m[3], 10)
+  };
+}
+function hasFeatureRelease(version, key) {
+  if (!version)
+    return false;
+  const release = FM_FEATURE_RELEASES[key];
+  const min = parseVersionParts(release.minVersion);
+  if (!min)
+    return false;
+  return compareVersionParts(version, min) >= 0;
+}
+function minVersionForFeatureRelease(key) {
+  return FM_FEATURE_RELEASES[key].minVersion;
 }
 
 // node_modules/@fms-odata/spec-ts/dist/metadata.js
@@ -1850,7 +1964,7 @@ var Query = class _Query {
   /**
    * Aggregate the entity set. Produces a `$apply=aggregate(...)` expression.
    *
-   * Requires FileMaker Server 2025+ (v22).
+   * Requires FileMaker Server 2025+ (v22); `$count` requires 26.1.1+.
    *
    * @example
    * ```ts
@@ -1861,15 +1975,14 @@ var Query = class _Query {
    * ```
    */
   aggregate(expressions) {
-    const parts = expressions.map((e) => `${e.field} with ${e.function} as ${e.alias}`);
-    this._state.apply = `aggregate(${parts.join(",")})`;
+    this._state.apply = aggregateClause(expressions);
     return this;
   }
   /**
    * Group the entity set by one or more fields, optionally with aggregation.
    * Produces a `$apply=groupby((fields), aggregate(...))` expression.
    *
-   * Requires FileMaker Server 2025+ (v22).
+   * Requires FileMaker Server 2025+ (v22); `$count` requires 26.1.1+.
    *
    * @example
    * ```ts
@@ -1883,13 +1996,28 @@ var Query = class _Query {
    * ```
    */
   groupBy(fields, aggregateExpressions) {
-    const fieldList = fields.join(",");
-    if (aggregateExpressions && aggregateExpressions.length > 0) {
-      const aggParts = aggregateExpressions.map((e) => `${e.field} with ${e.function} as ${e.alias}`);
-      this._state.apply = `groupby((${fieldList}),aggregate(${aggParts.join(",")}))`;
-    } else {
-      this._state.apply = `groupby((${fieldList}))`;
+    this._state.apply = groupByClause(fields, aggregateExpressions);
+    return this;
+  }
+  /**
+   * Chain `$apply` transformations. Requires FileMaker Server 26.1.1+; Claris
+   * documents at most three transformations.
+   *
+   * @example
+   * ```ts
+   * db.from('orders').applyChain([
+   *   { type: 'filter', filter: 'total gt 100' },
+   *   { type: 'groupby', expression: { fields: ['region'] } },
+   *   { type: 'top', count: 5 },
+   * ])
+   * // $apply=filter(total gt 100)/groupby((region))/top(5)
+   * ```
+   */
+  applyChain(transformations) {
+    if (transformations.length === 0) {
+      throw new RangeError("Query#applyChain: at least one transformation is required");
     }
+    this._state.apply = transformations.map(transformationClause).join("/");
     return this;
   }
   /** Build the absolute request URL for this query. */
@@ -1989,6 +2117,30 @@ var Query = class _Query {
     return runScriptAtEntitySet(this._client, this._entitySet, name, opts);
   }
 };
+function aggregateClause(expressions) {
+  const parts = expressions.map(
+    (e) => e.function === "$count" ? `$count as ${e.alias}` : `${quoteName(e.field)} with ${e.function} as ${e.alias}`
+  );
+  return `aggregate(${parts.join(",")})`;
+}
+function groupByClause(fields, expressions) {
+  const list = `(${fields.map(quoteName).join(",")})`;
+  return expressions && expressions.length > 0 ? `groupby(${list},${aggregateClause(expressions)})` : `groupby(${list})`;
+}
+function transformationClause(t) {
+  switch (t.type) {
+    case "aggregate":
+      return aggregateClause(t.expressions);
+    case "groupby":
+      return groupByClause(t.expression.fields, t.expression.aggregate);
+    case "filter":
+      return `filter(${t.filter})`;
+    case "orderby":
+      return `orderby(${t.orderby.map((o) => `${quoteName(o.field)} ${o.direction ?? "asc"}`).join(",")})`;
+    case "top":
+      return `top(${t.count})`;
+  }
+}
 function serializeOptions(s, opts) {
   const pairs = [];
   if (s.select && s.select.length > 0) {
@@ -2255,6 +2407,25 @@ var WebhookManager = class {
     return this.remove(id, opts);
   }
   /**
+   * Delete **all** webhooks of the database. Irreversible, so `confirm: true`
+   * is required. Requires FileMaker Server 26.1.1+ and cannot run in `$batch`.
+   * Also works on a closed database with the webhook creator's credentials.
+   *
+   * ```ts
+   * await db.webhooks().deleteAll({ confirm: true })
+   * ```
+   */
+  async deleteAll(opts) {
+    if (opts?.confirm !== true) {
+      throw new TypeError("WebhookManager: deleteAll requires `confirm: true`");
+    }
+    return executeJson(this._client._ctx, this._url("DeleteAll"), {
+      method: "POST",
+      accept: "json",
+      ...opts.signal ? { signal: opts.signal } : {}
+    });
+  }
+  /**
    * Get a specific webhook's data by ID.
    *
    * ```ts
@@ -2497,6 +2668,17 @@ var FMSOData = class {
     return hasFeature(v, feature);
   }
   /**
+   * Check a capability introduced in an exact point release (major-version
+   * flags cannot express these). Returns `false` if the version is unknown.
+   *
+   * ```ts
+   * if (await db.hasFeatureRelease('applyCount')) { ... }
+   * ```
+   */
+  async hasFeatureRelease(key) {
+    return hasFeatureRelease(await this.serverVersion(), key);
+  }
+  /**
    * Get a `SchemaEditor` handle for DDL operations (create/delete tables,
    * add/delete fields, create/delete indexes). Requires a FileMaker account
    * with full access privileges.
@@ -2553,6 +2735,10 @@ var FMSOData = class {
   async removeWebhook(id, opts = {}) {
     return this.webhooks().remove(id, opts);
   }
+  /** Convenience: delete all webhooks (FMS 26.1.1+). See {@link WebhookManager#deleteAll}. */
+  async deleteAllWebhooks(opts) {
+    return this.webhooks().deleteAll(opts);
+  }
   /** Convenience: get a webhook by ID. See {@link WebhookManager#get}. */
   async getWebhook(id, opts = {}) {
     return this.webhooks().get(id, opts);
@@ -2606,6 +2792,7 @@ export {
   FMSODataError,
   FMScriptError,
   FM_CONTAINER_SUPPORTED_MIME_TYPES,
+  FM_FEATURE_RELEASES,
   FM_VERSION_MATRIX,
   FM_VERSION_NAMES,
   Filter,
@@ -2620,14 +2807,17 @@ export {
   buildContainerJsonBody,
   filterFactory,
   hasFeature,
+  hasFeatureRelease,
   hasQueryOption,
   isFMSODataError as isFMODataError,
   isFMSODataError,
   isFMScriptError,
   minVersionForFeature,
+  minVersionForFeatureRelease,
   parseFieldType,
   parseServerVersion,
   parseVersionString,
+  quoteName,
   sniffContainerMime,
   toBase64
 };

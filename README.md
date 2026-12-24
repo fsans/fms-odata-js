@@ -4,7 +4,7 @@
 
 **A tiny, type-safe OData v4 client built for FileMaker Server.**
 
-Zero runtime dependencies · ~11.1 KB gzipped · ESM + IIFE · Web Viewer / Browser / Node 18+
+Zero runtime dependencies · ~12.7 KB gzipped · ESM + IIFE · Web Viewer / Browser / Node 18+
 
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.5-3178c6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![OData](https://img.shields.io/badge/OData-v4-0078D4?logo=data&logoColor=white)](https://www.odata.org/)
@@ -26,7 +26,7 @@ FileMaker Server speaks OData v4, but the spec has sharp corners and FMS has qui
 
 > **Battle-tested in production.** I've been using this library heavily to let FileMaker Web Viewer instances talk to the *same* hosted database they live in — and the performance has been genuinely impressive. Queries that used to require round-tripping through scripts and set-field loops now resolve in a single OData call, with noticeably lower latency and a much cleaner code path. If you're building rich Web Viewer UIs backed by FMS, this is the fastest route I've found.
 
-- **Tiny.** ESM and IIFE bundles, zero runtime dependencies, ~11.1 KB gzipped.
+- **Tiny.** ESM and IIFE bundles, zero runtime dependencies, ~12.7 KB gzipped.
 - **Type-safe.** Fluent, chainable query builder with full TS inference.
 - **Runs anywhere.** Drop it into a FileMaker Web Viewer, a browser, or Node 18+.
 - **FMS-aware.** Handles the documented FMS OData deviations for you.
@@ -314,6 +314,33 @@ const { value } = await db
 const { value } = await db.from('orders').apply('aggregate(total with max as maxTotal)').get()
 ```
 
+## FileMaker Server 26.1.1
+
+These need the exact point release, so check `hasFeatureRelease()` rather than
+the major version.
+
+```ts
+if (await db.hasFeatureRelease('applyTransformationChaining')) {
+  await db.from('orders').applyChain([
+    { type: 'filter', filter: 'total gt 100' },
+    { type: 'groupby', expression: { fields: ['region'], aggregate: [{ function: '$count', alias: 'n' }] } },
+  ]).get()
+}
+
+// Nested $expand and $count inside $expand; counts arrive as `<navigation>@count`
+await db.from('orders').expand('lines', (q) => q.count().expand('product')).get()
+
+// Deletes every webhook of the database
+await db.webhooks().deleteAll({ confirm: true })
+```
+
+Custom field display names become the `$metadata` property names and response
+keys, with no mapping back to the original names. Quote names containing spaces
+in `filter()`, `select()` and `orderby()`, for example with `quoteName()`.
+
+PATCH `Prefer: maxpagesize` limits only the response. It does not limit the
+number of records updated.
+
 ## Navigation properties (`$ref`)
 
 Manage OData relationship links between entities via `$ref`:
@@ -443,7 +470,7 @@ FM_LIVE=1 npm test -- tests/integration        # full CRUD against real FMS
 The library ships three bundle formats:
 
 - **ESM** (`dist/fms-odata.esm.js`) — for Node, bundlers, and modern browsers
-- **ESM minified** (`dist/fms-odata.esm.min.js`) — ~10.6 KB gzipped, production use
+- **ESM minified** (`dist/fms-odata.esm.min.js`) — ~12.7 KB gzipped, production use
 - **IIFE** (`dist/fms-odata.iife.min.js`) — global `FMSODataLib`, for FileMaker Web Viewer and `<script>` tag inclusion without a bundler
 
 ## Contributing
