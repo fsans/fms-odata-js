@@ -164,7 +164,8 @@ async function executeJson(ctx, url, opts = {}) {
       });
     }
   }
-  return await res.json();
+  const body = await res.text();
+  return body ? JSON.parse(body) : void 0;
 }
 
 // src/url.ts

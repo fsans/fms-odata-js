@@ -186,5 +186,7 @@ export async function executeJson<T = unknown>(
       })
     }
   }
-  return (await res.json()) as T
+  // FMS can answer 200 with a JSON content type and no body (Webhook.DeleteAll)
+  const body = await res.text()
+  return (body ? JSON.parse(body) : undefined) as T
 }

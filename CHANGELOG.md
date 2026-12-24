@@ -17,6 +17,11 @@ Requires `@fms-odata/spec-ts` 2.1.0 (bundled at build time).
 - `db.webhooks().deleteAll({ confirm: true })` / `db.deleteAllWebhooks()`.
 - `quoteName()` helper.
 
+### Fixed
+
+- A successful response with a JSON content type and an empty body, as sent by
+  `Webhook.DeleteAll`, no longer raises `SyntaxError`.
+
 ### Changed
 
 - `aggregate()` and `groupBy()` double-quote field names containing spaces or
