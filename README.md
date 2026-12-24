@@ -314,6 +314,33 @@ const { value } = await db
 const { value } = await db.from('orders').apply('aggregate(total with max as maxTotal)').get()
 ```
 
+## FileMaker Server 26.1.1
+
+These need the exact point release, so check `hasFeatureRelease()` rather than
+the major version.
+
+```ts
+if (await db.hasFeatureRelease('applyTransformationChaining')) {
+  await db.from('orders').applyChain([
+    { type: 'filter', filter: 'total gt 100' },
+    { type: 'groupby', expression: { fields: ['region'], aggregate: [{ function: '$count', alias: 'n' }] } },
+  ]).get()
+}
+
+// Nested $expand and $count inside $expand; counts arrive as `<navigation>@count`
+await db.from('orders').expand('lines', (q) => q.count().expand('product')).get()
+
+// Deletes every webhook of the database
+await db.webhooks().deleteAll({ confirm: true })
+```
+
+Custom field display names become the `$metadata` property names and response
+keys, with no mapping back to the original names. Quote names containing spaces
+in `filter()`, `select()` and `orderby()`, for example with `quoteName()`.
+
+PATCH `Prefer: maxpagesize` limits only the response. It does not limit the
+number of records updated.
+
 ## Navigation properties (`$ref`)
 
 Manage OData relationship links between entities via `$ref`:

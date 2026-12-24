@@ -62,6 +62,14 @@ export function encodePathSegment(s: string): string {
 }
 
 /**
+ * Double-quote a field name containing spaces or non-ASCII characters, as
+ * required in query expressions. Already-quoted names are returned unchanged.
+ */
+export function quoteName(name: string): string {
+  return !name.startsWith('"') && /\s|[^\x00-\x7F]/.test(name) ? `"${name}"` : name
+}
+
+/**
  * Encode an OData query-string value.
  *
  * - Spaces become `%20` (not `+`) — required by OData `$filter`.

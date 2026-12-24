@@ -20,9 +20,10 @@ import {
   buildQueryString,
   encodePathSegment,
   formatLiteral,
+  quoteName,
   type ODataLiteral,
 } from './url.js'
-import type { AggregateFunction } from '@fms-odata/spec-ts'
+import type { ApplyAggregateExpression, ApplyTransformation } from '@fms-odata/spec-ts'
 
 // ---------------------------------------------------------------------------
 // Filter
@@ -236,7 +237,7 @@ export class Query<T = Record<string, unknown>> {
   /**
    * Aggregate the entity set. Produces a `$apply=aggregate(...)` expression.
    *
-   * Requires FileMaker Server 2025+ (v22).
+   * Requires FileMaker Server 2025+ (v22); `$count` requires 26.1.1+.
    *
    * @example
    * ```ts
@@ -246,9 +247,8 @@ export class Query<T = Record<string, unknown>> {
    * // $apply=aggregate(total with sum as totalSum)
    * ```
    */
-  aggregate(expressions: Array<{ field: string; function: AggregateFunction; alias: string }>): this {
-    const parts = expressions.map((e) => `${e.field} with ${e.function} as ${e.alias}`)
-    this._state.apply = `aggregate(${parts.join(',')})`
+  aggregate(expressions: ApplyAggregateExpression[]): this {
+    this._state.apply = aggregateClause(expressions)
     return this
   }
 
@@ -256,7 +256,7 @@ export class Query<T = Record<string, unknown>> {
    * Group the entity set by one or more fields, optionally with aggregation.
    * Produces a `$apply=groupby((fields), aggregate(...))` expression.
    *
-   * Requires FileMaker Server 2025+ (v22).
+   * Requires FileMaker Server 2025+ (v22); `$count` requires 26.1.1+.
    *
    * @example
    * ```ts
@@ -269,17 +269,30 @@ export class Query<T = Record<string, unknown>> {
    * // $apply=groupby((customerId),aggregate(total with sum as totalSum))
    * ```
    */
-  groupBy(
-    fields: string[],
-    aggregateExpressions?: Array<{ field: string; function: AggregateFunction; alias: string }>,
-  ): this {
-    const fieldList = fields.join(',')
-    if (aggregateExpressions && aggregateExpressions.length > 0) {
-      const aggParts = aggregateExpressions.map((e) => `${e.field} with ${e.function} as ${e.alias}`)
-      this._state.apply = `groupby((${fieldList}),aggregate(${aggParts.join(',')}))`
-    } else {
-      this._state.apply = `groupby((${fieldList}))`
+  groupBy(fields: string[], aggregateExpressions?: ApplyAggregateExpression[]): this {
+    this._state.apply = groupByClause(fields, aggregateExpressions)
+    return this
+  }
+
+  /**
+   * Chain `$apply` transformations. Requires FileMaker Server 26.1.1+; Claris
+   * documents at most three transformations.
+   *
+   * @example
+   * ```ts
+   * db.from('orders').applyChain([
+   *   { type: 'filter', filter: 'total gt 100' },
+   *   { type: 'groupby', expression: { fields: ['region'] } },
+   *   { type: 'top', count: 5 },
+   * ])
+   * // $apply=filter(total gt 100)/groupby((region))/top(5)
+   * ```
+   */
+  applyChain(transformations: ApplyTransformation[]): this {
+    if (transformations.length === 0) {
+      throw new RangeError('Query#applyChain: at least one transformation is required')
     }
+    this._state.apply = transformations.map(transformationClause).join('/')
     return this
   }
 
@@ -395,6 +408,39 @@ export class Query<T = Record<string, unknown>> {
       throw new Error('Query#script: no client attached (use FMSOData#from)')
     }
     return runScriptAtEntitySet(this._client, this._entitySet, name, opts)
+  }
+}
+
+function aggregateClause(expressions: ApplyAggregateExpression[]): string {
+  const parts = expressions.map((e) =>
+    e.function === '$count'
+      ? `$count as ${e.alias}`
+      : `${quoteName(e.field)} with ${e.function} as ${e.alias}`,
+  )
+  return `aggregate(${parts.join(',')})`
+}
+
+function groupByClause(fields: string[], expressions?: ApplyAggregateExpression[]): string {
+  const list = `(${fields.map(quoteName).join(',')})`
+  return expressions && expressions.length > 0
+    ? `groupby(${list},${aggregateClause(expressions)})`
+    : `groupby(${list})`
+}
+
+function transformationClause(t: ApplyTransformation): string {
+  switch (t.type) {
+    case 'aggregate':
+      return aggregateClause(t.expressions)
+    case 'groupby':
+      return groupByClause(t.expression.fields, t.expression.aggregate)
+    case 'filter':
+      return `filter(${t.filter})`
+    case 'orderby':
+      return `orderby(${t.orderby
+        .map((o) => `${quoteName(o.field)} ${o.direction ?? 'asc'}`)
+        .join(',')})`
+    case 'top':
+      return `top(${t.count})`
   }
 }
 

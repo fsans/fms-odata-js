@@ -28,6 +28,11 @@ export declare function formatLiteral(v: ODataLiteral): string;
 /** Encode a single URL path segment (spaces become `%20`). */
 export declare function encodePathSegment(s: string): string;
 /**
+ * Double-quote a field name containing spaces or non-ASCII characters, as
+ * required in query expressions. Already-quoted names are returned unchanged.
+ */
+export declare function quoteName(name: string): string;
+/**
  * Encode an OData query-string value.
  *
  * - Spaces become `%20` (not `+`) — required by OData `$filter`.

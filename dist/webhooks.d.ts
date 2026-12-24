@@ -1,7 +1,7 @@
 /**
  * Webhook management for FileMaker Server OData.
  *
- * FMS exposes webhook management through five endpoints following the
+ * FMS exposes webhook management through these endpoints following the
  * standard OData function-call shape: read endpoints use GET, and action
  * endpoints use POST with the `<id>` passed as a function argument in the
  * URL path.
@@ -10,6 +10,7 @@
  *   GET  /<db>/Webhook.Get(<id>)     — get one webhook by id
  *   POST /<db>/Webhook.Add           — create a webhook (config in JSON body)
  *   POST /<db>/Webhook.Delete(<id>)  — delete a webhook (id in URL path)
+ *   POST /<db>/Webhook.DeleteAll     — delete all webhooks (FMS 26.1.1+)
  *   POST /<db>/Webhook.Invoke(<id>)  — manually trigger a webhook (id in URL path)
  *
  * Webhooks require FileMaker Server 2025+ (v22). Use
@@ -64,6 +65,18 @@ export declare class WebhookManager {
     remove(id: string | number, opts?: WebhookOptions): Promise<unknown>;
     /** Alias for {@link remove} (matches the FMS endpoint name `Webhook.Delete`). */
     delete(id: string | number, opts?: WebhookOptions): Promise<unknown>;
+    /**
+     * Delete **all** webhooks of the database. Irreversible, so `confirm: true`
+     * is required. Requires FileMaker Server 26.1.1+ and cannot run in `$batch`.
+     * Also works on a closed database with the webhook creator's credentials.
+     *
+     * ```ts
+     * await db.webhooks().deleteAll({ confirm: true })
+     * ```
+     */
+    deleteAll(opts: WebhookOptions & {
+        confirm: true;
+    }): Promise<unknown>;
     /**
      * Get a specific webhook's data by ID.
      *

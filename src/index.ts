@@ -36,7 +36,14 @@ export type {
 } from './metadata.js'
 export { Filter, Query, filterFactory } from './query.js'
 export type { FilterFactory, FilterInput, OrderDir, QueryResult } from './query.js'
-export type { AggregateFunction } from '@fms-odata/spec-ts'
+export type {
+  AggregateFunction,
+  AggregateExpression,
+  CountAggregateExpression,
+  ApplyAggregateExpression,
+  ApplyTransformation,
+} from '@fms-odata/spec-ts'
+export { quoteName } from './url.js'
 export { ScriptInvoker } from './scripts.js'
 export type { ScriptOptions, ScriptResult, ScriptScope, ScriptIdentifier } from './scripts.js'
 export { SchemaEditor } from './schema.js'
@@ -56,6 +63,9 @@ export {
   ODATA_PROTOCOL_VERSION,
   hasFeature,
   hasQueryOption,
+  FM_FEATURE_RELEASES,
+  hasFeatureRelease,
+  minVersionForFeatureRelease,
   minVersionForFeature,
   parseServerVersion,
   parseVersionString,
@@ -67,6 +77,8 @@ export type {
   FMQueryOptionFlags,
   FMVersionInfo,
   FMServerVersion,
+  FMFeatureRelease,
+  FMFeatureReleaseKey,
 } from '@fms-odata/spec-ts'
 
 // Schema (DDL) types from @fms-odata/spec-ts

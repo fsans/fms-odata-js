@@ -11,8 +11,10 @@ import {
   type FMVersionInfo,
   type FMFeatureFlags,
   type FMServerVersion,
+  type FMFeatureReleaseKey,
   FM_VERSION_MATRIX,
   hasFeature as specHasFeature,
+  hasFeatureRelease as specHasFeatureRelease,
 } from '@fms-odata/spec-ts'
 
 /**
@@ -236,6 +238,18 @@ export class FMSOData {
     return specHasFeature(v, feature)
   }
 
+  /**
+   * Check a capability introduced in an exact point release (major-version
+   * flags cannot express these). Returns `false` if the version is unknown.
+   *
+   * ```ts
+   * if (await db.hasFeatureRelease('applyCount')) { ... }
+   * ```
+   */
+  async hasFeatureRelease(key: FMFeatureReleaseKey): Promise<boolean> {
+    return specHasFeatureRelease(await this.serverVersion(), key)
+  }
+
   // -------------------------------------------------------------------------
   // Schema modification (DDL)
   // -------------------------------------------------------------------------
@@ -334,6 +348,11 @@ export class FMSOData {
   /** Convenience: delete a webhook by ID. See {@link WebhookManager#remove}. */
   async removeWebhook(id: string | number, opts: WebhookOptions = {}): Promise<unknown> {
     return this.webhooks().remove(id, opts)
+  }
+
+  /** Convenience: delete all webhooks (FMS 26.1.1+). See {@link WebhookManager#deleteAll}. */
+  async deleteAllWebhooks(opts: WebhookOptions & { confirm: true }): Promise<unknown> {
+    return this.webhooks().deleteAll(opts)
   }
 
   /** Convenience: get a webhook by ID. See {@link WebhookManager#get}. */
