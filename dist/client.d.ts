@@ -6,7 +6,7 @@ import { SchemaEditor, type DeleteSchemaOptions, type SchemaOptions } from './sc
 import { type ScriptOptions, type ScriptResult } from './scripts.js';
 import type { FMSODataOptions, RequestOptions } from './types.js';
 import { WebhookManager, type WebhookOptions } from './webhooks.js';
-import { type FMVersionMajor, type FMVersionInfo, type FMFeatureFlags, type FMServerVersion } from '@fms-odata/spec-ts';
+import { type FMVersionMajor, type FMVersionInfo, type FMFeatureFlags, type FMServerVersion, type FMFeatureReleaseKey } from '@fms-odata/spec-ts';
 /**
  * `FMSOData` is the entrypoint for all OData operations against a FileMaker
  * Server database. Covers query/CRUD, script invocation, container I/O,
@@ -136,6 +136,15 @@ export declare class FMSOData {
      * ```
      */
     hasFeature(feature: keyof FMFeatureFlags): Promise<boolean>;
+    /**
+     * Check a capability introduced in an exact point release (major-version
+     * flags cannot express these). Returns `false` if the version is unknown.
+     *
+     * ```ts
+     * if (await db.hasFeatureRelease('applyCount')) { ... }
+     * ```
+     */
+    hasFeatureRelease(key: FMFeatureReleaseKey): Promise<boolean>;
     /** @internal */ private _schemaEditor?;
     /**
      * Get a `SchemaEditor` handle for DDL operations (create/delete tables,
@@ -173,6 +182,10 @@ export declare class FMSOData {
     createWebhook(params: import('@fms-odata/spec-ts').WebhookCreateParams, opts?: WebhookOptions): Promise<unknown>;
     /** Convenience: delete a webhook by ID. See {@link WebhookManager#remove}. */
     removeWebhook(id: string | number, opts?: WebhookOptions): Promise<unknown>;
+    /** Convenience: delete all webhooks (FMS 26.1.1+). See {@link WebhookManager#deleteAll}. */
+    deleteAllWebhooks(opts: WebhookOptions & {
+        confirm: true;
+    }): Promise<unknown>;
     /** Convenience: get a webhook by ID. See {@link WebhookManager#get}. */
     getWebhook(id: string | number, opts?: WebhookOptions): Promise<unknown>;
     /** Convenience: list all webhooks. See {@link WebhookManager#getAll}. */

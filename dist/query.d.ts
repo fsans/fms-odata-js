@@ -12,7 +12,7 @@ import { EntityRef } from './entity.js';
 import { type ScriptOptions, type ScriptResult } from './scripts.js';
 import type { RequestOptions } from './types.js';
 import { type ODataLiteral } from './url.js';
-import type { AggregateFunction } from '@fms-odata/spec-ts';
+import type { ApplyAggregateExpression, ApplyTransformation } from '@fms-odata/spec-ts';
 /**
  * Opaque filter expression produced by `filterFactory`. Use `.and()`, `.or()`,
  * `.not()` to compose; pass to `Query#filter`.
@@ -108,7 +108,7 @@ export declare class Query<T = Record<string, unknown>> {
     /**
      * Aggregate the entity set. Produces a `$apply=aggregate(...)` expression.
      *
-     * Requires FileMaker Server 2025+ (v22).
+     * Requires FileMaker Server 2025+ (v22); `$count` requires 26.1.1+.
      *
      * @example
      * ```ts
@@ -118,16 +118,12 @@ export declare class Query<T = Record<string, unknown>> {
      * // $apply=aggregate(total with sum as totalSum)
      * ```
      */
-    aggregate(expressions: Array<{
-        field: string;
-        function: AggregateFunction;
-        alias: string;
-    }>): this;
+    aggregate(expressions: ApplyAggregateExpression[]): this;
     /**
      * Group the entity set by one or more fields, optionally with aggregation.
      * Produces a `$apply=groupby((fields), aggregate(...))` expression.
      *
-     * Requires FileMaker Server 2025+ (v22).
+     * Requires FileMaker Server 2025+ (v22); `$count` requires 26.1.1+.
      *
      * @example
      * ```ts
@@ -140,11 +136,22 @@ export declare class Query<T = Record<string, unknown>> {
      * // $apply=groupby((customerId),aggregate(total with sum as totalSum))
      * ```
      */
-    groupBy(fields: string[], aggregateExpressions?: Array<{
-        field: string;
-        function: AggregateFunction;
-        alias: string;
-    }>): this;
+    groupBy(fields: string[], aggregateExpressions?: ApplyAggregateExpression[]): this;
+    /**
+     * Chain `$apply` transformations. Requires FileMaker Server 26.1.1+; Claris
+     * documents at most three transformations.
+     *
+     * @example
+     * ```ts
+     * db.from('orders').applyChain([
+     *   { type: 'filter', filter: 'total gt 100' },
+     *   { type: 'groupby', expression: { fields: ['region'] } },
+     *   { type: 'top', count: 5 },
+     * ])
+     * // $apply=filter(total gt 100)/groupby((region))/top(5)
+     * ```
+     */
+    applyChain(transformations: ApplyTransformation[]): this;
     /** Build the absolute request URL for this query. */
     toURL(): string;
     /**

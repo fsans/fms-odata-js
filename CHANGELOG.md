@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Requires `@fms-odata/spec-ts` 2.1.0 (bundled at build time).
+
+### Added — FileMaker Server 26.1.1
+
+- `db.hasFeatureRelease(key)` and the spec's exact-release exports.
+- `$count` in `aggregate()` / `groupBy()`: `{ function: '$count', alias }`.
+- `applyChain()` for chained `$apply` transformations.
+- `db.webhooks().deleteAll({ confirm: true })` / `db.deleteAllWebhooks()`.
+- `quoteName()` helper.
+
+### Changed
+
+- `aggregate()` and `groupBy()` double-quote field names containing spaces or
+  non-ASCII characters. `filter()`, `select()` and `orderby()` are unchanged:
+  quote such names yourself.
+
 ## [0.4.1] — 2026-10-27
 
 ### Fixed — Script invocation envelope (#9)

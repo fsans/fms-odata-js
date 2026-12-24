@@ -1,7 +1,7 @@
 /**
  * Webhook management for FileMaker Server OData.
  *
- * FMS exposes webhook management through five endpoints following the
+ * FMS exposes webhook management through these endpoints following the
  * standard OData function-call shape: read endpoints use GET, and action
  * endpoints use POST with the `<id>` passed as a function argument in the
  * URL path.
@@ -10,6 +10,7 @@
  *   GET  /<db>/Webhook.Get(<id>)     — get one webhook by id
  *   POST /<db>/Webhook.Add           — create a webhook (config in JSON body)
  *   POST /<db>/Webhook.Delete(<id>)  — delete a webhook (id in URL path)
+ *   POST /<db>/Webhook.DeleteAll     — delete all webhooks (FMS 26.1.1+)
  *   POST /<db>/Webhook.Invoke(<id>)  — manually trigger a webhook (id in URL path)
  *
  * Webhooks require FileMaker Server 2025+ (v22). Use
@@ -18,7 +19,7 @@
  * @see https://github.com/fsans/fms-odata-spec/blob/main/docs/09-webhooks.md
  */
 
-import type { WebhookCreateParams, WebhookData } from '@fms-odata/spec-ts'
+import type { WebhookCreateParams, WebhookData, WebhookOperation } from '@fms-odata/spec-ts'
 import type { FMSOData } from './client.js'
 import { executeJson } from './http.js'
 import type { RequestOptions } from './types.js'
@@ -76,7 +77,7 @@ export class WebhookManager {
   }
 
   /** Build the URL for a webhook operation. */
-  private _url(operation: 'Add' | 'Delete' | 'Get' | 'GetAll' | 'Invoke', id?: string | number): string {
+  private _url(operation: WebhookOperation, id?: string | number): string {
     const base = `${this._client.baseUrl}/Webhook.${operation}`
     return id !== undefined ? `${base}(${encodePathSegment(String(id))})` : base
   }
@@ -137,6 +138,26 @@ export class WebhookManager {
   /** Alias for {@link remove} (matches the FMS endpoint name `Webhook.Delete`). */
   async delete(id: string | number, opts: WebhookOptions = {}): Promise<unknown> {
     return this.remove(id, opts)
+  }
+
+  /**
+   * Delete **all** webhooks of the database. Irreversible, so `confirm: true`
+   * is required. Requires FileMaker Server 26.1.1+ and cannot run in `$batch`.
+   * Also works on a closed database with the webhook creator's credentials.
+   *
+   * ```ts
+   * await db.webhooks().deleteAll({ confirm: true })
+   * ```
+   */
+  async deleteAll(opts: WebhookOptions & { confirm: true }): Promise<unknown> {
+    if (opts?.confirm !== true) {
+      throw new TypeError('WebhookManager: deleteAll requires `confirm: true`')
+    }
+    return executeJson<unknown>(this._client._ctx, this._url('DeleteAll'), {
+      method: 'POST',
+      accept: 'json',
+      ...(opts.signal ? { signal: opts.signal } : {}),
+    })
   }
 
   /**
