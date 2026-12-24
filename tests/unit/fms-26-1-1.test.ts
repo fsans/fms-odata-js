@@ -108,3 +108,12 @@ describe('Webhook.DeleteAll', () => {
     expect((init as RequestInit).body).toBeUndefined()
   })
 })
+
+describe('empty JSON body', () => {
+  // Observed on FMS 26.1.1: 200, content-type application/json, no body
+  it('resolves to undefined for Webhook.DeleteAll', async () => {
+    const res = new Response('', { status: 200, headers: { 'content-type': 'application/json' } })
+    const db = makeClient(vi.fn().mockResolvedValue(res))
+    await expect(db.deleteAllWebhooks({ confirm: true })).resolves.toBeUndefined()
+  })
+})

@@ -5,7 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.5.0] — 2026-12-24
+
+Read-only checks against FileMaker Server 26.1.1 passed, and `deleteAll()` was
+checked on a database with no webhooks. Quoted field names were not checked live.
 
 Requires `@fms-odata/spec-ts` 2.1.0 (bundled at build time).
 
@@ -16,6 +19,11 @@ Requires `@fms-odata/spec-ts` 2.1.0 (bundled at build time).
 - `applyChain()` for chained `$apply` transformations.
 - `db.webhooks().deleteAll({ confirm: true })` / `db.deleteAllWebhooks()`.
 - `quoteName()` helper.
+
+### Fixed
+
+- A successful response with a JSON content type and an empty body, as sent by
+  `Webhook.DeleteAll`, no longer raises `SyntaxError`.
 
 ### Changed
 
